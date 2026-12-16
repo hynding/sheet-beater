@@ -22,20 +22,51 @@ async function findAllowButton(device) {
   return null;
 }
 
-(async () => {
-  const shots = process.argv[2];
+/**
+ * Connects to the device and to the app's web view, and waits for the start screen.
+ * The first call wipes the app's data and launches it; later calls only bring it forward.
+ */
+async function attach(fresh) {
   const [device] = await android.devices();
   if (!device) throw new Error('no Android device attached');
-  console.log(`device ${device.model()} (${device.serial()}), Android ${(await device.shell('getprop ro.build.version.release')).toString().trim()}`);
-  const screenshot = shots ? (name) => device.screenshot({ path: `${shots}/android-${name}.png` }) : undefined;
+  try {
+    if (fresh) {
+      console.log(`device ${device.model()} (${device.serial()}), Android ${(await device.shell('getprop ro.build.version.release')).toString().trim()}`);
+      await device.shell(`pm clear ${PKG}`);
+      // A fresh device shows a one-time "Viewing full screen" tip over the first full-screen app, which would cover the dialog below.
+      await device.shell('settings put secure immersive_mode_confirmations confirmed');
+    }
+    await device.shell(`am start -n ${PKG}/.MainActivity`);
+    const webview = await device.webView({ pkg: PKG }, { timeout: 120000 });
+    const page = await webview.page();
+    await page.waitForSelector('.tab', { timeout: 60000 });
+    return { device, page };
+  } catch (e) {
+    // If the app itself crashed, say so: a retry must not hide that.
+    const crashes = await device.shell('logcat -d -b crash -t 60').then((b) => b.toString().trim(), () => '');
+    if (crashes) console.log(`crash log at start-up:\n${crashes}`);
+    await device.close().catch(() => undefined);
+    throw e;
+  }
+}
 
-  await device.shell(`pm clear ${PKG}`);
-  // A fresh device shows a one-time "Viewing full screen" tip over the first full-screen app, which would cover the dialog below.
-  await device.shell('settings put secure immersive_mode_confirmations confirmed');
-  await device.shell(`am start -n ${PKG}/.MainActivity`);
-  const webview = await device.webView({ pkg: PKG }, { timeout: 120000 });
-  const page = await webview.page();
-  await page.waitForSelector('.tab', { timeout: 60000 });
+(async () => {
+  const shots = process.argv[2];
+  // On a cold start the web view sometimes replaces the page we attached to before the app has drawn
+  // anything. Nothing has been checked at that point, so connect again to the page that stayed.
+  let device;
+  let page;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      ({ device, page } = await attach(attempt === 1));
+      break;
+    } catch (e) {
+      if (attempt === 3 || !/has been closed/.test(String(e))) throw e;
+      console.log(`the web view's page closed during start-up; connecting again (attempt ${attempt + 1} of 3)`);
+      await sleep(3000);
+    }
+  }
+  const screenshot = shots ? (name) => device.screenshot({ path: `${shots}/android-${name}.png` }) : undefined;
   console.log(`web view: ${await page.evaluate(() => `${navigator.userAgent} at ${location.origin}`)}`);
   const granted = async () => (await device.shell(`dumpsys package ${PKG}`)).toString().match(/RECORD_AUDIO: granted=(\w+)/)?.[1];
   console.log(`microphone permission before the app asks: granted=${await granted()}`);
