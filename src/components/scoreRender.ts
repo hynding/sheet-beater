@@ -85,14 +85,18 @@ export function drawScore(
       return { event, staff, note, midis: sorted.map((n) => n.midi), tickable: note, forced };
     });
 
-    // Beam short notes beat by beat, never across a rest or from one staff to the other.
+    // Beam short notes beat by beat, never across a rest.
     let group: typeof items = [];
     const flush = () => {
       if (group.length > 1) {
+        const crossing = group.some((g) => g.staff !== group[0].staff);
         // If part of the group has its stems fixed by another voice, the whole beam goes that way.
         const forced = group.find((g) => g.forced !== undefined)?.forced;
-        if (forced !== undefined) for (const g of group) g.note!.setStemDirection(forced);
-        beams.push(new Beam(group.map((g) => g.note!), forced === undefined));
+        if (crossing) {
+          // A beat that moves from one staff to the other is beamed between the two.
+          for (const g of group) g.note!.setStemDirection(g.staff === 'treble' ? Stem.DOWN : Stem.UP);
+        } else if (forced !== undefined) for (const g of group) g.note!.setStemDirection(forced);
+        beams.push(new Beam(group.map((g) => g.note!), !crossing && forced === undefined));
       }
       group = [];
     };
@@ -100,7 +104,7 @@ export function drawScore(
       const beamable = item.note !== null && !item.event.rest && DURATION_BEATS[item.event.duration] < 1;
       const last = group[group.length - 1];
       const clash = last && last.forced !== undefined && item.forced !== undefined && last.forced !== item.forced;
-      if (!beamable || (last && (last.staff !== item.staff || clash || Math.floor(last.event.beat / groupBeats + 1e-9) !== Math.floor(item.event.beat / groupBeats + 1e-9)))) flush();
+      if (!beamable || (last && ((clash && last.staff === item.staff) || Math.floor(last.event.beat / groupBeats + 1e-9) !== Math.floor(item.event.beat / groupBeats + 1e-9)))) flush();
       if (beamable) group.push(item);
     }
     flush();
