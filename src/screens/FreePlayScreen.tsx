@@ -75,10 +75,11 @@ export function FreePlayScreen({ initialPieceId, keyboardSize, keyLabels, micInp
   // may point past the end of a shorter piece.
   const barIndex = piece ? Math.min(player.bar, piece.bars.length - 1) : 0;
   const bar = piece ? piece.bars[barIndex] : null;
-  const prompt = piece ? barPrompt(piece, barIndex) : null;
+  // Kept from one frame to the next, so the staves are only redrawn when the bar or the lit notes change.
+  const prompt = useMemo(() => (piece ? barPrompt(piece, barIndex) : null), [piece, barIndex]);
   // Read-ahead: the bar that follows, so eyes can move on before the hands do.
   const nextBar = piece ? (barIndex + 1 < piece.bars.length ? barIndex + 1 : loop ? 0 : null) : null;
-  const nextPrompt = piece && nextBar !== null ? barPrompt(piece, nextBar) : null;
+  const nextPrompt = useMemo(() => (piece && nextBar !== null ? barPrompt(piece, nextBar) : null), [piece, nextBar]);
   const listening = player.playing && mode === 'listen';
   const expectedBeat = mode === 'wait' && player.playing && player.expected.length ? player.beatInBar : null;
   const voiceStates = bar ? barVoices(bar).map((v) => eventStates(v.events, player.beatInBar, listening, (v.hand === 'treble' ? hands !== 'left' : hands !== 'right') ? expectedBeat : null)) : [];
