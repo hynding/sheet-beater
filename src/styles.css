@@ -447,6 +447,13 @@ kbd {
 .piece__title { font-weight: 700; font-size: 1.05rem; }
 .piece__desc { line-height: 1.3; }
 .piece__source { font-size: 0.7rem; line-height: 1.3; }
+/* On a phone held sideways the four cards stand side by side, so none is hidden under the bottom bar. */
+@media (max-height: 460px) and (min-width: 640px) {
+  .pieces { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.45rem; }
+  .piece { padding: 0.5rem 0.6rem; gap: 0.15rem; }
+  .piece__title { font-size: 0.95rem; }
+  .piece__desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+}
 .hud--wrap { flex-wrap: wrap; row-gap: 0.25rem; }
 .hud__select {
   font: inherit; font-weight: 600; color: var(--fg); background: var(--bg-elev-2);
