@@ -22,6 +22,13 @@ async function findAllowButton(device) {
   return null;
 }
 
+/** Why Android last ended the app's processes (crash, low memory, a signal, ...), as the system recorded it. */
+async function exitInfo(device) {
+  const out = await device.shell(`dumpsys activity exit-info ${PKG}`).then((b) => b.toString(), () => '');
+  const lines = out.split('\n').filter((l) => /process=|reason=|subreason=|description=|timestamp=|importance=|rss=|pss=/.test(l));
+  return `how Android says the app's processes ended:\n${lines.slice(0, 24).join('\n') || '  (nothing recorded)'}`;
+}
+
 /**
  * Connects to the device and to the app's web view, and waits for the start screen.
  * The first call wipes the app's data and launches it; later calls only bring it forward.
@@ -45,6 +52,7 @@ async function attach(fresh) {
     // If the app itself crashed, say so: a retry must not hide that.
     const crashes = await device.shell('logcat -d -b crash -t 60').then((b) => b.toString().trim(), () => '');
     if (crashes) console.log(`crash log at start-up:\n${crashes}`);
+    console.log(await exitInfo(device));
     await device.close().catch(() => undefined);
     throw e;
   }
@@ -97,8 +105,12 @@ async function attach(fresh) {
   const crashes = (await device.shell('logcat -d -b crash -t 80')).toString().trim();
   if (crashes) console.log(`crash log:\n${crashes}`);
   if (!running || failed) {
+    console.log(await exitInfo(device));
     const log = (await device.shell('logcat -d -t 400 -s Capacitor:* Capacitor/Console:* chromium:* cr_media:* ActivityManager:I AndroidRuntime:*')).toString();
     console.log(`recent app log:\n${log.split('\n').slice(-120).join('\n')}`);
+    // The lines that say who ended a process and why: the low-memory killer, a lost web view renderer, a native crash.
+    const deaths = (await device.shell(`logcat -d | grep -iE "sheetbeater|lowmemorykiller|lmkd|renderer|aw_browser|has died|Killing [0-9]+|Fatal signal|am_kill|am_proc_died" | tail -n 60`)).toString();
+    console.log(`process deaths in the system log:\n${deaths}`);
   }
   if (screenshot) await screenshot('end');
   await device.close();
