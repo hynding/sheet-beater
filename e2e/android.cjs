@@ -113,13 +113,29 @@ async function attach(fresh) {
     console.log('no system microphone dialog appeared within 10 s');
   };
 
-  const { failed } = await runChecks(page, { touch: false, mic: 'required', onMicPrompt, screenshot });
+  const { failed: checksFailed } = await runChecks(page, { touch: false, mic: 'required', onMicPrompt, screenshot });
   console.log(`microphone permission afterwards: granted=${await granted()}`);
   const running = (await device.shell(`pidof ${PKG}`)).toString().trim();
   console.log(`app process at the end: ${running ? `running (pid ${running})` : 'NOT RUNNING'}`);
   await fontProviderUse(device, 'at the end');
   const crashes = (await device.shell('logcat -d -b crash -t 80')).toString().trim();
   if (crashes) console.log(`crash log:\n${crashes}`);
+
+  // Play services restarts on real phones too, whenever it updates. Make it happen and see the app stay up.
+  let failed = checksFailed;
+  const gms = (await device.shell('pidof com.google.android.gms.persistent')).toString().trim();
+  if (running && gms) {
+    await device.shell(`su 0 kill -9 ${gms}`).catch(() => undefined);
+    await sleep(4000);
+    const gmsNow = (await device.shell('pidof com.google.android.gms.persistent')).toString().trim();
+    const appNow = (await device.shell(`pidof ${PKG}`)).toString().trim();
+    if (gmsNow === gms) console.log('could not restart Play services on this device, so that was not checked');
+    else if (appNow === running) console.log(`PASS  app stays up when Play services restarts: still pid ${appNow}`);
+    else {
+      console.log(`FAIL  app stays up when Play services restarts: was pid ${running}, now ${appNow || 'not running'}`);
+      failed = true;
+    }
+  }
   if (!running || failed) {
     console.log(await exitInfo(device));
     const log = (await device.shell('logcat -d -t 400 -s Capacitor:* Capacitor/Console:* chromium:* cr_media:* ActivityManager:I AndroidRuntime:*')).toString();
