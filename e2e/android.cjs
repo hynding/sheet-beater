@@ -30,6 +30,17 @@ async function exitInfo(device) {
 }
 
 /**
+ * What ties the app to Google Play services' font provider. Android ends every process holding such
+ * a tie when Play services itself restarts, which a freshly started emulator does while it updates.
+ */
+async function fontProviderUse(device, when) {
+  const sh = (cmd) => device.shell(cmd).then((b) => b.toString().trim(), () => '');
+  const held = await sh('dumpsys activity providers | grep -A 14 "fonts.provider.FontsProvider}" | grep -E "FontsProvider}|process=|Connections|->" | head -n 20');
+  const asked = await sh('logcat -d | grep -iE "FontsProvider|FontLog|EmojiCompat|emoji2|FontsContract" | tail -n 25');
+  console.log(`font provider ${when}:\n  connections:\n${held || '    (provider not running)'}\n  requests in the system log:\n${asked || '    (none)'}`);
+}
+
+/**
  * Connects to the device and to the app's web view, and waits for the start screen.
  * The first call wipes the app's data and launches it; later calls only bring it forward.
  */
@@ -79,6 +90,7 @@ async function attach(fresh) {
   const granted = async () => (await device.shell(`dumpsys package ${PKG}`)).toString().match(/RECORD_AUDIO: granted=(\w+)/)?.[1];
   console.log(`microphone permission before the app asks: granted=${await granted()}`);
   if (screenshot) await screenshot('start');
+  await fontProviderUse(device, 'after start-up');
 
   const rotation = (await device.shell('dumpsys window displays')).toString().match(/mCurrentRotation=(\w+)|mRotation=(\w+)/);
   console.log(`display rotation with the app open: ${rotation ? rotation[1] ?? rotation[2] : 'unknown'}`);
@@ -102,6 +114,7 @@ async function attach(fresh) {
   console.log(`microphone permission afterwards: granted=${await granted()}`);
   const running = (await device.shell(`pidof ${PKG}`)).toString().trim();
   console.log(`app process at the end: ${running ? `running (pid ${running})` : 'NOT RUNNING'}`);
+  await fontProviderUse(device, 'at the end');
   const crashes = (await device.shell('logcat -d -b crash -t 80')).toString().trim();
   if (crashes) console.log(`crash log:\n${crashes}`);
   if (!running || failed) {
