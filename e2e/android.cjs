@@ -35,8 +35,11 @@ async function exitInfo(device) {
  */
 async function fontProviderUse(device, when) {
   const sh = (cmd) => device.shell(cmd).then((b) => b.toString().trim(), () => '');
-  const held = await sh('dumpsys activity providers | grep -A 14 "fonts.provider.FontsProvider}" | grep -E "FontsProvider}|process=|Connections|->" | head -n 20');
-  const asked = await sh('logcat -d | grep -iE "FontsProvider|FontLog|EmojiCompat|emoji2|FontsContract" | tail -n 25');
+  // Filtered here rather than with the device's grep, which crashed on these patterns.
+  const dump = (await sh('dumpsys activity providers')).split('\n');
+  const at = dump.findIndex((l) => l.includes('fonts.provider.FontsProvider}'));
+  const held = at < 0 ? '' : dump.slice(at, at + 14).filter((l) => /FontsProvider}|Connections|->/.test(l)).join('\n');
+  const asked = (await sh('logcat -d -s FontLog:*')).split('\n').filter((l) => /Received query|no metadata/.test(l)).slice(-12).join('\n');
   console.log(`font provider ${when}:\n  connections:\n${held || '    (provider not running)'}\n  requests in the system log:\n${asked || '    (none)'}`);
 }
 

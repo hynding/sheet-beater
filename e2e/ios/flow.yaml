@@ -12,10 +12,17 @@ appId: com.sheetbeater.app
 - takeScreenshot: shots/ios-01-start
 
 # A lesson, reached from the footer button: the intro, then the practice screen.
-- tapOn: "Start learning"
-- extendedWaitUntil:
-    visible: "Start lesson"
-    timeout: 120000
+# On a slow simulator the first tap after the turn sometimes lands before touches follow the new
+# orientation and does nothing, so it gets a second and third chance. The log shows every attempt.
+- waitForAnimationToEnd:
+    timeout: 5000
+- retry:
+    maxRetries: 3
+    commands:
+      - tapOn: "Start learning"
+      - extendedWaitUntil:
+          visible: "Start lesson"
+          timeout: 40000
 - takeScreenshot: shots/ios-02-lesson-intro
 - tapOn: "Start lesson"
 - extendedWaitUntil:
