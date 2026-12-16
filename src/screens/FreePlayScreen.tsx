@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { type CSSProperties, useCallback, useMemo, useState } from 'react';
 import { synth } from '../audio/synth';
 import { usePlayerPiano, type PlayerMode } from '../audio/usePlayerPiano';
 import { Piano, type KeyHighlight } from '../components/Piano';
@@ -101,7 +101,7 @@ export function FreePlayScreen({ initialPieceId, keyboardSize, keyLabels, micInp
           : 'Press play to hear it with the keys lit up.';
 
   return (
-    <div className="screen practice freeplay">
+    <div className={`screen practice freeplay${piece ? ` freeplay--piece freeplay--${mode}` : ''}`}>
       <header className="hud hud--wrap">
         <button type="button" className="btn btn--ghost" onClick={onBack} aria-label="Back">
           ✕
@@ -203,7 +203,7 @@ export function FreePlayScreen({ initialPieceId, keyboardSize, keyLabels, micInp
         </div>
       </div>
 
-      <div className="practice__piano" style={{ flexBasis: KEYBOARD_HEIGHT[keyboardSize] }}>
+      <div className="practice__piano" style={{ '--keyboard': KEYBOARD_HEIGHT[keyboardSize] } as CSSProperties}>
         <Piano low={range.low} high={range.high} onNoteOn={handleNoteOn} highlights={highlights} labelled={keyLabels ? 'all' : undefined} keepVisible={keepVisible} />
       </div>
     </div>

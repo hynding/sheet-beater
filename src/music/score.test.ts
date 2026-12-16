@@ -138,16 +138,65 @@ describe('full-score notation', () => {
     expect(() => parsePiece(def({ treble: 'C4/w & E4/h' }))).toThrow(/treble2 bar 1/);
   });
 
-  it('asks for more room around the staves only when the notes need it', () => {
-    expect(parsePiece(def({})).layout).toEqual({ above: 5, gap: 7, below: 5 });
-    const high = parsePiece(def({ treble: 'E6/w & C5/w' }));
-    expect(high.layout.above).toBeGreaterThan(7); // three ledger lines and a stem above them
+  it('gives a bar only the room around the staves that its notes need', () => {
+    expect(parsePiece(def({})).layouts).toEqual([{ above: 2.5, gap: 5, below: 2 }]);
+    // Three ledger lines above the staff: the head, and room to breathe.
+    expect(parsePiece(def({ treble: 'E6/w' })).layouts[0].above).toBe(4.5);
+    // A stem pointing up from the same note reaches further than the head alone.
+    const stemmed = parsePiece(def({ treble: 'E6/h E6/h & C5/w' }));
+    expect(stemmed.layouts[0].above).toBe(7);
+    // Low treble notes stemmed down and high bass notes stemmed up push the staves apart.
+    expect(parsePiece(def({ treble: 'C5/h C5/h', bass: 'E3/h E3/h' })).layouts[0].gap).toBe(5);
+    expect(parsePiece(def({ treble: 'E5/w & A3/h A3/h', bass: 'E4/h E4/h' })).layouts[0].gap).toBeGreaterThan(8);
+  });
+
+  it('keeps the staves in one place while the bars can share it', () => {
+    const piece = parsePiece(def({ treble: 'C5/w | E6/w | C5/w | C5/w', bass: 'C3/w | C3/w | C1/w | C3/w' }));
+    // One bar is high, another low: all four still sit at the same position and height.
+    expect(new Set(piece.layouts.map((l) => `${l.above}/${l.gap}/${l.below}`)).size).toBe(1);
+    expect(piece.layouts[0]).toEqual({ above: 4.5, gap: 5, below: 7 });
+  });
+
+  it('puts ending and 8va brackets clear of the notes under them', () => {
+    const piece = parsePiece(
+      def({
+        treble: undefined,
+        bass: undefined,
+        parts: [
+          { treble: 'C5/w | E6/w', bass: 'r/wr | r/wr', volta: 1 },
+          { treble: 'C5/w', bass: 'r/wr', volta: 2 },
+          { treble: 'C5/w', bass: 'r/wr', ottava: true },
+          { treble: 'C5/w', bass: 'r/wr' },
+        ],
+      }),
+    );
+    const [first, high, second, raised, plain] = piece.layouts;
+    // The first ending is lifted over its highest bar, and keeps that height for both of its bars.
+    expect(first.volta).toBe(4.5);
+    expect(high.volta).toBe(4.5);
+    expect(second.volta).toBe(3);
+    expect(first.above).toBeGreaterThanOrEqual(5);
+    expect(raised.ottava).toBeDefined();
+    expect(plain.volta ?? plain.ottava).toBeUndefined();
   });
 });
 
 describe('The Entertainer', () => {
   const piece = PIECES[0];
   const steps = buildTimeline(piece);
+
+  it('is drawn at one size, with staves that rarely move', () => {
+    const heights = piece.layouts.map((l) => l.above + l.gap + l.below);
+    const usual = [...heights].sort((a, b) => a - b)[Math.floor(heights.length / 2)];
+    // A handful of bars with very deep bass notes are taller, and so drawn a little smaller.
+    expect(heights.filter((h) => h > usual).length).toBeLessThanOrEqual(Math.floor(piece.bars.length * 0.05));
+    expect(heights.every((h) => h >= usual)).toBe(true);
+    const moves = piece.layouts.filter((l, i) => i > 0 && (l.above !== piece.layouts[i - 1].above || l.gap !== piece.layouts[i - 1].gap)).length;
+    expect(moves).toBeLessThanOrEqual(Math.ceil(piece.bars.length / 12));
+    // The repeat an octave up carries its bracket; the endings carry theirs.
+    expect(piece.layouts[52].ottava).toBeDefined();
+    expect(piece.layouts[51].volta).toBeDefined();
+  });
   const midis = (events: { notes: { midi: number }[] }[]) => events.map((e) => e.notes.map((n) => n.midi));
 
   it('is the whole rag: 152 bars with every repeat played out', () => {

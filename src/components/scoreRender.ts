@@ -1,4 +1,4 @@
-import { Accidental, BarlineType, Beam, Dot, Formatter, GhostNote, type RenderContext, type Stave, StaveNote, StaveTie, Stem, TextBracket, type Tickable, Voice, VoltaType } from 'vexflow/bravura';
+import { Accidental, BarlineType, Beam, Dot, Formatter, GhostNote, type RenderContext, type Stave, StaveNote, StaveTie, Stem, TextBracket, type Tickable, Voice } from 'vexflow/bravura';
 import type { Clef } from '../music/difficulty';
 import { DURATION_BEATS, type PromptEvent, type PromptScore, type ScoreLayout } from '../music/generator';
 import { stemPlan } from '../music/score';
@@ -15,19 +15,35 @@ export function scoreGeometry(layout: ScoreLayout): { trebleY: number; bassY: nu
   return { trebleY, bassY, height: bassY + (HEADROOM + STAFF_SPACES + layout.below) * SPACE };
 }
 
-/** Repeat signs, endings and the final bar line. Call before the staves are drawn. */
+/** Repeat signs and the final bar line. Call before the staves are drawn. */
 export function decorateScoreStaves(score: PromptScore, staves: Record<Clef, Stave>): void {
   for (const stave of [staves.treble, staves.bass]) {
     if (score.repeatStart) stave.setBegBarType(BarlineType.REPEAT_BEGIN);
     if (score.repeatEnd) stave.setEndBarType(BarlineType.REPEAT_END);
     else if (score.final) stave.setEndBarType(BarlineType.END);
   }
-  // A second ending is left open on the right, as in print.
-  if (score.volta) staves.treble.setVoltaType(score.volta === 1 ? VoltaType.BEGIN_END : VoltaType.BEGIN, `${score.volta}.`, -SPACE);
   // Line the two staves up so that notes sounding together sit above one another.
   const start = Math.max(staves.treble.getNoteStartX(), staves.bass.getNoteStartX());
   staves.treble.setNoteStartX(start);
   staves.bass.setNoteStartX(start);
+}
+
+/** The bracket over a first or second ending, at the height the layout found for it. Call after the staves are drawn. */
+export function drawVolta(ctx: RenderContext, score: PromptScore, stave: Stave, color: string): void {
+  if (!score.volta) return;
+  const left = stave.getX() + (score.repeatStart ? 0 : 1);
+  const right = stave.getX() + stave.getWidth();
+  const y = stave.getYForLine(0) - (score.layout.volta ?? 3) * SPACE;
+  const hook = 1.5 * SPACE;
+  ctx.save();
+  ctx.setFillStyle(color);
+  ctx.fillRect(left, y, right - left, 1);
+  ctx.fillRect(left, y, 1, hook);
+  // A second ending is left open on the right, as in print.
+  if (score.volta === 1) ctx.fillRect(right - 1, y, 1, hook);
+  ctx.setFont('Academico, serif', 9, 'bold');
+  ctx.fillText(`${score.volta}.`, left + 5, y + 12);
+  ctx.restore();
 }
 
 interface Drawn {
@@ -160,7 +176,7 @@ export function drawScore(
     // One 8va bracket over each run of notes written an octave low.
     let run: StaveNote[] = [];
     const bracket = () => {
-      if (run.length) new TextBracket({ start: run[0], stop: run[run.length - 1], text: '8', superscript: 'va', position: 1 }).setStyle(ink).setContext(ctx).draw();
+      if (run.length) new TextBracket({ start: run[0], stop: run[run.length - 1], text: '8', superscript: 'va', position: 1 }).setLine((score.layout.ottava ?? 3) - 1).setStyle(ink).setContext(ctx).draw();
       run = [];
     };
     for (const item of notes) {

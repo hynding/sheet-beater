@@ -65,7 +65,8 @@ export interface Piece extends Omit<PieceDefinition, 'treble' | 'bass' | 'parts'
   bars: Bar[];
   /** Length of one bar in quarter-note beats. */
   barBeats: number;
-  layout: ScoreLayout;
+  /** Where the staves sit in every bar. Nearly all are the same height, so the notes keep their size. */
+  layouts: ScoreLayout[];
 }
 
 /** Everything that starts at one moment, across both hands. */
@@ -229,17 +230,28 @@ export function parsePiece(def: PieceDefinition): Piece {
   void _t;
   void _b;
   void _p;
-  return { ...rest, bars, barBeats, layout: scoreLayout(bars) };
+  return { ...rest, bars, barBeats, layouts: scoreLayouts(bars, def.timeSignature) };
 }
 
 const STAFF_EDGES: Record<Clef, { top: number; bottom: number }> = {
   treble: { top: diatonicIndex('F', 5), bottom: diatonicIndex('E', 4) },
   bass: { top: diatonicIndex('A', 3), bottom: diatonicIndex('G', 2) },
 };
-/** Staff spaces from a note head to the far end of its stem, and to the edge of a head with no stem that way. */
-const STEM_SPACES = 4;
+/** Staff spaces from the middle of a note head to the far end of its stem, and to the edge of a head with no stem that way. */
+const STEM_SPACES = 3.5;
+/** A beam is thick, may slope, and doubles for sixteenths, so beamed stems reach a little further. */
+const BEAM_SPACES = 4;
 const HEAD_SPACES = 1;
-const DEFAULT_LAYOUT: ScoreLayout = { above: 5, gap: 7, below: 5 };
+/** The engraver draws "8va" and its dashed line this far above the height it is given: where the ink starts and ends. */
+const OTTAVA_INK = { from: 2, to: 3.5 };
+/** At most this share of a piece's bars may be drawn smaller than the rest. */
+const TALL_BARS = 0.05;
+/** The staves should hold one position for about this many bars at a time, on average. */
+const CALM_BARS = 12;
+type Room = Pick<ScoreLayout, 'above' | 'gap' | 'below'>;
+const MARGIN_SPACES = 0.5;
+/** The least room kept around the staves: the clefs, the brace and some air. */
+const MIN_LAYOUT: ScoreLayout = { above: 2.5, gap: 5, below: 2 };
 
 /**
  * Stem direction for every event of every voice. Where two voices are on the
@@ -260,41 +272,163 @@ export function stemPlan(voices: ScoreVoice[]): Array<Array<'up' | 'down' | null
   );
 }
 
+/** How far the ink of one bar reaches beyond the staves, in staff spaces. */
+interface Extent {
+  above: number;
+  trebleBelow: number;
+  bassAbove: number;
+  below: number;
+  /** The same as `above`, for the notes under an 8va bracket only; null where the bar has none. */
+  ottavaAbove: number | null;
+}
+
 /**
- * How much room the staves need so that the highest and lowest notes of the
- * whole piece fit, stems included. Fixed per piece so the staves do not jump
- * about from bar to bar.
+ * Works out which way every stem will point, the way the engraver does (a lone
+ * note by its place on the staff, a beamed group by its average), and from
+ * that how far the bar reaches above, between and below the staves.
  */
-function scoreLayout(bars: Bar[]): ScoreLayout {
-  const layout = { ...DEFAULT_LAYOUT };
-  for (const bar of bars) {
-    const voices = barVoices(bar);
-    const stems = stemPlan(voices);
-    const need = { above: 0, trebleBelow: 0, bassAbove: 0, below: 0 };
-    voices.forEach((v, vi) => {
-      v.events.forEach((e, ei) => {
-        if (e.rest) return;
-        const staff = e.staff ?? v.hand;
-        const { top, bottom } = STAFF_EDGES[staff];
-        for (const n of e.notes) {
-          const index = n.index - (e.ottava ? 7 : 0);
-          const up = (index - top) / 2 + (stems[vi][ei] === 'up' ? STEM_SPACES : HEAD_SPACES);
-          const down = (bottom - index) / 2 + (stems[vi][ei] === 'down' ? STEM_SPACES : HEAD_SPACES);
-          if (staff === 'treble') {
-            need.above = Math.max(need.above, up);
-            need.trebleBelow = Math.max(need.trebleBelow, down);
-          } else {
-            need.bassAbove = Math.max(need.bassAbove, up);
-            need.below = Math.max(need.below, down);
-          }
-        }
-      });
+function barExtent(bar: Bar, groupBeats: number): Extent {
+  const voices = barVoices(bar);
+  const plan = stemPlan(voices);
+  const extent: Extent = { above: 0, trebleBelow: 0, bassAbove: 0, below: 0, ottavaAbove: null };
+  const reach = (staff: Clef, index: number, up: number, down: number, ottava: boolean) => {
+    const { top, bottom } = STAFF_EDGES[staff];
+    const above = (index - top) / 2 + up;
+    const below = (bottom - index) / 2 + down;
+    if (staff === 'treble') {
+      extent.above = Math.max(extent.above, above);
+      extent.trebleBelow = Math.max(extent.trebleBelow, below);
+      if (ottava) extent.ottavaAbove = Math.max(extent.ottavaAbove ?? -Infinity, above);
+    } else {
+      extent.bassAbove = Math.max(extent.bassAbove, above);
+      extent.below = Math.max(extent.below, below);
+    }
+  };
+  type Item = { staff: Clef; indexes: number[]; forced: 'up' | 'down' | null; ottava: boolean; stemmed: boolean };
+  const settle = (group: Item[]) => {
+    if (group.length === 0) return;
+    const crossing = group.some((g) => g.staff !== group[0].staff);
+    const forced = group.find((g) => g.forced)?.forced ?? null;
+    // Free stems go up when the notes sit below the middle line on balance, as the engraver decides it.
+    const lean = group.reduce((sum, g) => sum + g.indexes.reduce((s, i) => s + i - (STAFF_EDGES[g.staff].top + STAFF_EDGES[g.staff].bottom) / 2, 0), 0);
+    const lone = group.length === 1 ? group[0] : null;
+    const loneLean = lone ? (lone.indexes[0] + lone.indexes[lone.indexes.length - 1]) / 2 - (STAFF_EDGES[lone.staff].top + STAFF_EDGES[lone.staff].bottom) / 2 : 0;
+    for (const g of group) {
+      const up = crossing ? g.staff === 'bass' : forced ? forced === 'up' : lone ? loneLean < 0 : lean < 0;
+      // A beam sits a stem's length beyond the outermost note of its group, so every note under it reaches that far.
+      const same = group.filter((o) => o.staff === g.staff).flatMap((o) => o.indexes);
+      const high = Math.max(...same);
+      const low = Math.min(...same);
+      for (const index of g.indexes) reach(g.staff, index, HEAD_SPACES, HEAD_SPACES, g.ottava);
+      const stem = lone ? STEM_SPACES : BEAM_SPACES;
+      if (g.stemmed) reach(g.staff, up ? high : low, up ? stem : HEAD_SPACES, up ? HEAD_SPACES : stem, g.ottava);
+    }
+  };
+  voices.forEach((voice, vi) => {
+    let group: Item[] = [];
+    let groupAt = -1;
+    voice.events.forEach((e, ei) => {
+      const beamable = !e.rest && !e.hidden && DURATION_BEATS[e.duration] < 1;
+      const at = Math.floor(e.beat / groupBeats + 1e-9);
+      if (!beamable || at !== groupAt) {
+        settle(group);
+        group = [];
+        groupAt = at;
+      }
+      if (e.rest || e.hidden) return;
+      const item: Item = {
+        staff: e.staff ?? voice.hand,
+        indexes: e.notes.map((n) => n.index - (e.ottava ? 7 : 0)).sort((a, b) => a - b),
+        forced: plan[vi][ei],
+        ottava: !!e.ottava,
+        stemmed: !e.duration.startsWith('w'),
+      };
+      if (beamable) group.push(item);
+      else settle([item]);
     });
-    layout.above = Math.max(layout.above, need.above + 0.5);
-    layout.gap = Math.max(layout.gap, need.trebleBelow + need.bassAbove + 0.5);
-    layout.below = Math.max(layout.below, need.below + 0.5);
+    settle(group);
+  });
+  return extent;
+}
+
+/**
+ * Where the staves sit in every bar. Each bar gets the room its own notes,
+ * stems and brackets need, and the piece gets one height that nearly every bar
+ * fits, so the notes are drawn as large as that allows and keep their size.
+ * The staves hold their position for as many bars in a row as can share one,
+ * and move only when the music reaches further up or down than it allows.
+ */
+function scoreLayouts(bars: Bar[], timeSignature: [number, number]): ScoreLayout[] {
+  const groupBeats = timeSignature[1] === 8 ? 1.5 : 1;
+  const extents = bars.map((bar) => barExtent(bar, groupBeats));
+  // An ending bracket keeps one height for all of its bars.
+  const volta: Array<number | undefined> = bars.map(() => undefined);
+  for (let i = 0; i < bars.length; ) {
+    let j = i;
+    while (j < bars.length && bars[j].volta === bars[i].volta) j++;
+    if (bars[i].volta) {
+      const lift = Math.max(3, ...extents.slice(i, j).map((x) => x.above + MARGIN_SPACES));
+      for (let k = i; k < j; k++) volta[k] = lift;
+    }
+    i = j;
   }
-  return layout;
+  const needs = extents.map((x, i) => {
+    // The bracket clears the notes under it, and the staff itself by a space and a half.
+    const ottava = x.ottavaAbove !== null ? Math.max(1.5, x.ottavaAbove + 0.75) - OTTAVA_INK.from : undefined;
+    return {
+      above: Math.max(MIN_LAYOUT.above, x.above + MARGIN_SPACES, volta[i] !== undefined ? volta[i]! + MARGIN_SPACES : 0, ottava !== undefined ? ottava + OTTAVA_INK.to : 0),
+      gap: Math.max(MIN_LAYOUT.gap, x.trebleBelow + x.bassAbove + MARGIN_SPACES),
+      below: Math.max(MIN_LAYOUT.below, x.below + MARGIN_SPACES),
+      volta: volta[i],
+      ottava,
+    };
+  });
+  const height = (r: Room) => r.above + r.gap + r.below;
+  // Bars in a row that can share one staff position within a given height.
+  const runsWithin = (total: number) => {
+    const runs: Array<{ from: number; to: number; room: Room }> = [];
+    for (let i = 0; i < needs.length; ) {
+      const room: Room = { above: needs[i].above, gap: needs[i].gap, below: needs[i].below };
+      let j = i + 1;
+      for (; j < needs.length; j++) {
+        const wider = { above: Math.max(room.above, needs[j].above), gap: Math.max(room.gap, needs[j].gap), below: Math.max(room.below, needs[j].below) };
+        if (height(wider) > total) break;
+        Object.assign(room, wider);
+      }
+      runs.push({ from: i, to: j, room });
+      i = j;
+    }
+    return runs;
+  };
+  // A very few bars reach much further than the rest (one deep bass note, say). Sizing the whole piece
+  // for them would shrink every bar, so those few are drawn a little smaller instead. Beyond that, the
+  // height grows until the staves can hold still for a good many bars at a time: staves that hop up
+  // and down from bar to bar are harder to follow than slightly smaller notes.
+  const heights = needs.map(height).sort((a, b) => b - a);
+  const calmEnough = Math.ceil(needs.length / CALM_BARS);
+  // The height at which every bar shares one position: there is nothing to gain beyond it.
+  const still = Math.max(...needs.map((n) => n.above)) + Math.max(...needs.map((n) => n.gap)) + Math.max(...needs.map((n) => n.below));
+  let total = heights[Math.floor(needs.length * TALL_BARS)];
+  let runs = runsWithin(total);
+  while (runs.length > calmEnough && total < still) {
+    total = Math.min(still, total + 0.5);
+    runs = runsWithin(total);
+  }
+  // Each run sits as close as it can to where the one before it sat.
+  const layouts: ScoreLayout[] = [];
+  let last: { above: number; gap: number } | null = null;
+  for (const { from, to, room } of runs) {
+    const spare = Math.max(0, total - height(room));
+    const above: number = last ? Math.min(Math.max(last.above, room.above), room.above + spare) : room.above + spare / 2;
+    const gap: number = last ? Math.min(Math.max(last.above + last.gap - above, room.gap), room.gap + spare - (above - room.above)) : room.gap;
+    const below = Math.max(room.below, total - above - gap);
+    for (let k = from; k < to; k++) {
+      const n = needs[k];
+      layouts.push({ above, gap, below, ...(n.volta !== undefined ? { volta: n.volta } : {}), ...(n.ottava !== undefined ? { ottava: n.ottava } : {}) });
+    }
+    last = { above, gap };
+  }
+  return layouts;
 }
 
 /** The bar as a prompt the Staff component can draw: both hands, every voice. */
@@ -309,7 +443,7 @@ export function barPrompt(piece: Piece, bar: number): Prompt {
     events: b.treble,
     score: {
       voices: barVoices(b),
-      layout: piece.layout,
+      layout: piece.layouts[bar],
       repeatStart: b.repeatStart,
       repeatEnd: b.repeatEnd,
       volta: b.volta,

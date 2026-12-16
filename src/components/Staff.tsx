@@ -3,7 +3,7 @@ import { Accidental, Annotation, Beam, Dot, Formatter, Fraction, ModifierContext
 import type { ClefMode } from '../music/difficulty';
 import { DURATION_BEATS, labelFor, type Prompt } from '../music/generator';
 import { spellingToVexKey } from '../music/notes';
-import { decorateScoreStaves, drawScore, scoreGeometry } from './scoreRender';
+import { decorateScoreStaves, drawScore, drawVolta, scoreGeometry } from './scoreRender';
 import { useElementSize } from './useElementSize';
 
 export type EventState = 'pending' | 'current' | 'correct' | 'wrong';
@@ -23,8 +23,9 @@ interface StaffProps {
 
 // Logical drawing size; the SVG is scaled to fit whatever space it is given.
 const LOGICAL_WIDTH = 380;
+/** A bar of a score may spread out to this width where the screen is wide and short, as on a phone. */
+const SCORE_MAX_WIDTH = 540;
 const STAVE_X = 16;
-const STAVE_WIDTH = 348;
 const TREBLE_Y = 10; // top line lands at y + 40 (VexFlow reserves 4 line-spaces above)
 const BASS_Y = 120;
 const SINGLE_HEIGHT = 150;
@@ -87,8 +88,11 @@ export function Staff({ clefMode, prompt, states = [], voiceStates, labels = fal
     const geometry = score ? scoreGeometry(score.layout) : { trebleY: TREBLE_Y, bassY: clefMode === 'grand' ? BASS_Y : TREBLE_Y, height: clefMode === 'grand' ? GRAND_HEIGHT : SINGLE_HEIGHT };
     const logicalHeight = geometry.height;
     const scale = Math.min(width / LOGICAL_WIDTH, height / logicalHeight);
+    // Notes are as large as the height allows; a score then takes the width that is left over.
+    const logicalWidth = score ? Math.min(SCORE_MAX_WIDTH, Math.max(LOGICAL_WIDTH, width / scale)) : LOGICAL_WIDTH;
+    const staveWidth = logicalWidth - 2 * STAVE_X;
     const renderer = new Renderer(host, Renderer.Backends.SVG);
-    renderer.resize(Math.floor(LOGICAL_WIDTH * scale), Math.floor(logicalHeight * scale));
+    renderer.resize(Math.floor(logicalWidth * scale), Math.floor(logicalHeight * scale));
     const ctx = renderer.getContext();
     ctx.scale(scale, scale);
 
@@ -100,10 +104,11 @@ export function Staff({ clefMode, prompt, states = [], voiceStates, labels = fal
       if (prompt?.timeSignature) stave.addTimeSignature(`${prompt.timeSignature[0]}/${prompt.timeSignature[1]}`);
       return stave;
     };
-    if (clefMode === 'treble' || clefMode === 'grand') staves.treble = decorate(new Stave(STAVE_X, geometry.trebleY, STAVE_WIDTH), 'treble');
-    if (clefMode === 'bass' || clefMode === 'grand') staves.bass = decorate(new Stave(STAVE_X, geometry.bassY, STAVE_WIDTH), 'bass');
+    if (clefMode === 'treble' || clefMode === 'grand') staves.treble = decorate(new Stave(STAVE_X, geometry.trebleY, staveWidth), 'treble');
+    if (clefMode === 'bass' || clefMode === 'grand') staves.bass = decorate(new Stave(STAVE_X, geometry.bassY, staveWidth), 'bass');
     if (score && staves.treble && staves.bass) decorateScoreStaves(score, { treble: staves.treble, bass: staves.bass });
     for (const stave of Object.values(staves)) stave.setContext(ctx).draw();
+    if (score && staves.treble) drawVolta(ctx, score, staves.treble, COLORS.pending);
     if (staves.treble && staves.bass) {
       new StaveConnector(staves.treble, staves.bass).setType('brace').setContext(ctx).draw();
       new StaveConnector(staves.treble, staves.bass).setType('singleLeft').setContext(ctx).draw();

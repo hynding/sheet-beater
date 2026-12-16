@@ -550,7 +550,8 @@ kbd {
 .score .staff { background: transparent; border-radius: 0; max-width: none; }
 .score__now { flex: 3; min-width: 0; display: flex; }
 .score__next { flex: 2; min-width: 0; display: flex; position: relative; opacity: 0.5; border-left: 1px dashed #c9c5b8; }
-.score__label { position: absolute; top: 0.4rem; left: 0.6rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+/* Bottom corner: the top edge is where ending brackets and 8va lines are drawn. */
+.score__label { position: absolute; bottom: 0.3rem; left: 0.6rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
 .freeplay__stage .freeplay__empty { margin: auto; }
 .freeplay__bar { display: flex; align-items: center; gap: 1rem; min-height: 26px; padding: 0 0.3rem; }
 .freeplay__status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -564,9 +565,13 @@ kbd {
 .freeplay .hud__select { max-width: 11.5rem; }
 .freeplay .hud__tempo input { width: 76px; }
 .freeplay .hud__tempo span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.freeplay .practice__piano { flex-basis: var(--keyboard, 40%); }
 @media (max-height: 460px) {
   .freeplay__stage { padding-top: 0.25rem; padding-bottom: 0.1rem; gap: 0.15rem; }
   .freeplay__bar { min-height: 22px; }
+  /* On a phone, two staves need the height more than the keys do, most of all while the piano plays itself. */
+  .freeplay--piece .practice__piano { flex-basis: calc(var(--keyboard, 40%) * 0.8); }
+  .freeplay--listen .practice__piano { flex-basis: calc(var(--keyboard, 40%) * 0.62); }
 }
 
 /* Microphone input */

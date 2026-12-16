@@ -45,11 +45,15 @@ export interface ScoreVoice {
   events: PromptEvent[];
 }
 
-/** Room, in staff spaces, that a score needs around its two staves. */
+/** Room, in staff spaces, around the two staves of one bar of a score. */
 export interface ScoreLayout {
   above: number;
   gap: number;
   below: number;
+  /** How far above the top line an ending bracket sits, so it clears the notes under it. */
+  volta?: number;
+  /** The height above the top line handed to the engraver for an 8va bracket. */
+  ottava?: number;
 }
 
 /** A bar of a two-hand score (player piano). */
