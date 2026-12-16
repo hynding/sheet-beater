@@ -357,7 +357,9 @@ describe('Canon in D', () => {
     expect(piece.bars[18].treble).toHaveLength(28);
   });
 
-  it('says where its notes come from', () => {
+  it('says where its notes come from, and does not claim the other violins', () => {
+    expect(piece.description).not.toMatch(/Violin II/);
+    expect(piece.bars.every((bar) => !bar.treble2 && !bar.bass2)).toBe(true);
     expect(piece.source).toMatch(/Mutopia.*CC BY 4\.0/);
   });
 });

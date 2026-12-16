@@ -2,19 +2,18 @@ import type { PieceDefinition } from './score';
 
 /**
  * Pachelbel, Canon in D ("Canon per 3 Violini e Basso"): all 57 bars, in the
- * original key. The right hand has Violin I (stems up) and Violin II (stems
- * down), which plays the same music two bars later; the left hand has the
- * ground bass. Every note of those three parts is here as written. Left out:
- * Violin III, which follows another two bars behind, and the chords a
- * keyboard player would add above the bass.
+ * original key. The right hand has Violin I and the left hand the ground
+ * bass; every note of those two parts is here as written. Left out: Violins
+ * II and III, which play the same music two and four bars later, and the
+ * chords a keyboard player would add above the bass.
  *
  * Source and licence. The notes in this file were converted from the Mutopia
  * Project's engraving (mutopiaproject.org, piece 2047), typeset by Michael
  * Fischer v. Mollard from the copy at IMSLP, licensed under the Creative
  * Commons Attribution 4.0 International License:
  * https://creativecommons.org/licenses/by/4.0/
- * Changes: two of the three violin parts and the bass set on two staves and
- * converted to this app's notation.
+ * Changes: the first violin part and the bass set on two staves and converted
+ * to this app's notation.
  *
  * Numbers after each bar are bar numbers in the printed score.
  */
@@ -22,7 +21,7 @@ export const CANON: PieceDefinition = {
   id: 'canon',
   title: 'Canon in D',
   composer: 'Johann Pachelbel (c. 1680)',
-  description: 'The whole canon in its original key: Violin I and Violin II, two bars apart, over the eight-note bass that repeats 28 times.',
+  description: 'All 57 bars in the original key: the first violin\'s part, from slow quarter notes to runs of thirty-seconds, over the eight-note bass that repeats 28 times.',
   source: 'Notes from the Mutopia Project engraving by Michael Fischer v. Mollard (piece 2047), CC BY 4.0.',
   key: 'D',
   timeSignature: [4, 4],
