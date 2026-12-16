@@ -3,6 +3,7 @@ import { Accidental, Annotation, Beam, Dot, Formatter, Fraction, ModifierContext
 import type { ClefMode } from '../music/difficulty';
 import { DURATION_BEATS, labelFor, type Prompt } from '../music/generator';
 import { spellingToVexKey } from '../music/notes';
+import { decorateScoreStaves, drawScore, scoreGeometry } from './scoreRender';
 import { useElementSize } from './useElementSize';
 
 export type EventState = 'pending' | 'current' | 'correct' | 'wrong';
@@ -12,8 +13,8 @@ interface StaffProps {
   prompt: Prompt | null;
   /** Visual state per event; missing entries are 'pending'. */
   states?: EventState[];
-  /** Visual state per event of the secondary part. */
-  secondaryStates?: EventState[];
+  /** Scores: visual state per event of every voice, in the order the score lists them. */
+  voiceStates?: EventState[][];
   /** Print note names under the notes (lesson previews). */
   labels?: boolean;
   /** Rhythm mode: cursor position in quarter-note beats from the start of the bar, or null to hide. */
@@ -57,13 +58,13 @@ function musicFontReady(): Promise<void> {
  * Draws one prompt (a note, a chord, a phrase or a bar) on a treble, bass or
  * grand staff with VexFlow. Re-renders from scratch on every change.
  */
-export function Staff({ clefMode, prompt, states = [], secondaryStates = [], labels = false, playheadBeat = null }: StaffProps) {
+export function Staff({ clefMode, prompt, states = [], voiceStates, labels = false, playheadBeat = null }: StaffProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
   const layoutRef = useRef<Layout | null>(null);
   const { width, height } = useElementSize(containerRef);
-  const stateKey = `${states.join(',')}|${secondaryStates.join(',')}`;
+  const stateKey = `${states.join(',')}|${voiceStates?.map((v) => v.join(',')).join('|') ?? ''}`;
   const [fontReady, setFontReady] = useState(false);
 
   useEffect(() => {
@@ -82,7 +83,9 @@ export function Staff({ clefMode, prompt, states = [], secondaryStates = [], lab
     host.replaceChildren();
     layoutRef.current = null;
 
-    const logicalHeight = clefMode === 'grand' ? GRAND_HEIGHT : SINGLE_HEIGHT;
+    const score = clefMode === 'grand' ? prompt?.score : undefined;
+    const geometry = score ? scoreGeometry(score.layout) : { trebleY: TREBLE_Y, bassY: clefMode === 'grand' ? BASS_Y : TREBLE_Y, height: clefMode === 'grand' ? GRAND_HEIGHT : SINGLE_HEIGHT };
+    const logicalHeight = geometry.height;
     const scale = Math.min(width / LOGICAL_WIDTH, height / logicalHeight);
     const renderer = new Renderer(host, Renderer.Backends.SVG);
     renderer.resize(Math.floor(LOGICAL_WIDTH * scale), Math.floor(logicalHeight * scale));
@@ -97,12 +100,25 @@ export function Staff({ clefMode, prompt, states = [], secondaryStates = [], lab
       if (prompt?.timeSignature) stave.addTimeSignature(`${prompt.timeSignature[0]}/${prompt.timeSignature[1]}`);
       return stave;
     };
-    if (clefMode === 'treble' || clefMode === 'grand') staves.treble = decorate(new Stave(STAVE_X, TREBLE_Y, STAVE_WIDTH), 'treble');
-    if (clefMode === 'bass' || clefMode === 'grand') staves.bass = decorate(new Stave(STAVE_X, clefMode === 'grand' ? BASS_Y : TREBLE_Y, STAVE_WIDTH), 'bass');
+    if (clefMode === 'treble' || clefMode === 'grand') staves.treble = decorate(new Stave(STAVE_X, geometry.trebleY, STAVE_WIDTH), 'treble');
+    if (clefMode === 'bass' || clefMode === 'grand') staves.bass = decorate(new Stave(STAVE_X, geometry.bassY, STAVE_WIDTH), 'bass');
+    if (score && staves.treble && staves.bass) decorateScoreStaves(score, { treble: staves.treble, bass: staves.bass });
     for (const stave of Object.values(staves)) stave.setContext(ctx).draw();
     if (staves.treble && staves.bass) {
       new StaveConnector(staves.treble, staves.bass).setType('brace').setContext(ctx).draw();
       new StaveConnector(staves.treble, staves.bass).setType('singleLeft').setContext(ctx).draw();
+    }
+
+    if (prompt && score && staves.treble && staves.bass) {
+      // Both hands of a written piece (player piano).
+      const points = drawScore(ctx, score, { treble: staves.treble, bass: staves.bass }, {
+        timeSignature: prompt.timeSignature ?? [4, 4],
+        colorOf: (voice, event) => COLORS[voiceStates?.[voice]?.[event] ?? 'pending'],
+        restColor: REST_COLOR,
+        inkColor: COLORS.pending,
+      });
+      layoutRef.current = { scale, points };
+      return;
     }
 
     const stave = prompt ? staves[prompt.clef] : undefined;
@@ -137,29 +153,6 @@ export function Staff({ clefMode, prompt, states = [], secondaryStates = [], lab
     const noteEnd = stave.getNoteEndX();
     // Beam eighths by beat: dotted-quarter groups in compound metres like 12/8.
     const beamGroups = prompt.timeSignature && prompt.timeSignature[1] === 8 ? [new Fraction(3, 8)] : [new Fraction(1, 4)];
-    const secondStave = prompt.secondary ? staves[prompt.secondary.clef] : undefined;
-
-    if (prompt.secondary && secondStave) {
-      // Two parts (player piano): format both voices against shared tick contexts.
-      const second = buildNotes(prompt.secondary.events, prompt.secondary.clef, secondaryStates);
-      const [num, den] = prompt.timeSignature ?? [4, 4];
-      const v1 = new Voice({ numBeats: num, beatValue: den }).setMode(Voice.Mode.SOFT).addTickables(notes);
-      const v2 = new Voice({ numBeats: num, beatValue: den }).setMode(Voice.Mode.SOFT).addTickables(second);
-      const beams = [...Beam.generateBeams(notes, { groups: beamGroups }), ...Beam.generateBeams(second, { groups: beamGroups })];
-      new Formatter().joinVoices([v1]).joinVoices([v2]).format([v1, v2], noteEnd - noteStart - 30);
-      v1.draw(ctx, stave);
-      v2.draw(ctx, secondStave);
-      for (const beam of beams) {
-        beam.setStyle({ fillStyle: REST_COLOR, strokeStyle: REST_COLOR });
-        beam.setContext(ctx).draw();
-      }
-      const onsets = new Map<number, number>();
-      prompt.events.forEach((e, i) => onsets.set(e.beat, Math.min(onsets.get(e.beat) ?? Infinity, notes[i].getAbsoluteX())));
-      prompt.secondary.events.forEach((e, i) => onsets.set(e.beat, Math.min(onsets.get(e.beat) ?? Infinity, second[i].getAbsoluteX())));
-      const points = [...onsets.entries()].sort((a, b) => a[0] - b[0]).map(([beat, x]) => ({ beat, x }));
-      layoutRef.current = { scale, points: [...points, { beat: totalBeats, x: noteEnd }] };
-      return;
-    }
 
     if (notes.length === 1) {
       // One note or chord: centre it in the space after the clef and signatures.

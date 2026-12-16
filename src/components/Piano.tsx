@@ -28,8 +28,9 @@ const BLACK_HEIGHT_RATIO = 0.62;
 export function Piano({ low, high, onNoteOn, highlights = {}, labelled, disabled = false, keepVisible }: PianoProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { width, height } = useElementSize(scrollRef);
-  const [pressed, setPressed] = useState<number | null>(null);
-  const pressedTimer = useRef<number | undefined>(undefined);
+  // Every key lights up on its own: several fingers can be down at once.
+  const [pressed, setPressed] = useState<ReadonlySet<number>>(new Set());
+  const pressedTimers = useRef(new Map<number, number>());
 
   const whiteCount = whiteKeysBetween(low, high);
   const whiteWidth = Math.max(MIN_WHITE_KEY_PX, whiteCount ? width / whiteCount : MIN_WHITE_KEY_PX);
@@ -55,7 +56,10 @@ export function Piano({ low, high, onNoteOn, highlights = {}, labelled, disabled
     el.scrollLeft = Math.max(0, centre - width / 2);
   }, [overflow, whiteWidth, firstWhite, width, low, high]);
 
-  useEffect(() => () => window.clearTimeout(pressedTimer.current), []);
+  useEffect(() => {
+    const timers = pressedTimers.current;
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, []);
 
   // Scroll so that the notes being played stay on screen.
   const keepKey = keepVisible?.join(',') ?? '';
@@ -72,9 +76,19 @@ export function Piano({ low, high, onNoteOn, highlights = {}, labelled, disabled
 
   const press = (midi: number) => {
     if (disabled) return;
-    setPressed(midi);
-    window.clearTimeout(pressedTimer.current);
-    pressedTimer.current = window.setTimeout(() => setPressed(null), 140);
+    setPressed((keys) => new Set(keys).add(midi));
+    window.clearTimeout(pressedTimers.current.get(midi));
+    pressedTimers.current.set(
+      midi,
+      window.setTimeout(() => {
+        pressedTimers.current.delete(midi);
+        setPressed((keys) => {
+          const next = new Set(keys);
+          next.delete(midi);
+          return next;
+        });
+      }, 140),
+    );
     onNoteOn(midi);
   };
 
@@ -90,7 +104,7 @@ export function Piano({ low, high, onNoteOn, highlights = {}, labelled, disabled
     >
       <div className="piano__keys" style={{ width: totalWidth, height }}>
         {keys.map(({ midi, black, x }) => {
-          const highlight = highlights[midi] ?? (pressed === midi ? 'pressed' : undefined);
+          const highlight = highlights[midi] ?? (pressed.has(midi) ? 'pressed' : undefined);
           const showLabel = labelled === 'all' || labelled?.has(midi);
           const style = black
             ? { left: x * whiteWidth - blackWidth / 2, width: blackWidth, height: blackHeight }

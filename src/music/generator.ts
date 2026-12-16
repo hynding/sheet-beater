@@ -27,6 +27,41 @@ export interface PromptEvent {
   /** Start position within the bar, in quarter-note beats. */
   beat: number;
   rest: boolean;
+  /** Tied into the next event of the same voice: pitches the two share are held, not struck again. */
+  tie?: boolean;
+  /** Pitches carried into this event by a tie from the one before. */
+  held?: number[];
+  /** Drawn on this staff rather than the one its hand normally uses. */
+  staff?: Clef;
+  /** Written an octave below where it sounds, under an 8va bracket. */
+  ottava?: boolean;
+  /** A rest that takes up time without being drawn (lines up a second voice). */
+  hidden?: boolean;
+}
+
+/** One melodic line of a score bar. A staff can carry two: the first is stemmed up, the second down. */
+export interface ScoreVoice {
+  hand: Clef;
+  events: PromptEvent[];
+}
+
+/** Room, in staff spaces, that a score needs around its two staves. */
+export interface ScoreLayout {
+  above: number;
+  gap: number;
+  below: number;
+}
+
+/** A bar of a two-hand score (player piano). */
+export interface PromptScore {
+  voices: ScoreVoice[];
+  layout: ScoreLayout;
+  repeatStart?: boolean;
+  repeatEnd?: boolean;
+  /** Number of the first or second ending this bar belongs to. */
+  volta?: 1 | 2;
+  /** The last bar of the piece. */
+  final?: boolean;
 }
 
 export interface Prompt {
@@ -38,8 +73,8 @@ export interface Prompt {
   events: PromptEvent[];
   /** Set on a prompt that repeats an earlier, missed prompt: the id of the original. */
   retryOf?: number;
-  /** A second part on the other staff (player piano scores). */
-  secondary?: { clef: Clef; events: PromptEvent[] };
+  /** Both hands of a written piece (player piano scores); `events` is then the right hand's main voice. */
+  score?: PromptScore;
 }
 
 export const DURATION_BEATS: Record<Duration, number> = {

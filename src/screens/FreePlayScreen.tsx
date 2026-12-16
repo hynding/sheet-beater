@@ -7,11 +7,11 @@ import { useComputerKeyboard } from '../input/useComputerKeyboard';
 import { micButtonLabel, micLabel, useMicInput } from '../input/useMicInput';
 import { useMidiInput } from '../input/useMidiInput';
 import type { KeyboardSize } from '../music/difficulty';
-import { DURATION_BEATS } from '../music/generator';
+import { DURATION_BEATS, type PromptEvent } from '../music/generator';
 import { describeKey } from '../music/keys';
 import { ceilToB, floorToC, midiToName } from '../music/notes';
 import { PIECES } from '../music/pieces';
-import { barPrompt, pieceRange, type Piece, type PlayerHands } from '../music/score';
+import { barPrompt, barVoices, pieceRange, type Piece, type PlayerHands } from '../music/score';
 
 interface FreePlayScreenProps {
   initialPieceId: string | null;
@@ -25,10 +25,11 @@ interface FreePlayScreenProps {
 const KEYBOARD_HEIGHT: Record<KeyboardSize, string> = { small: '30%', medium: '40%', large: '52%' };
 const TEMPOS = [0.5, 0.65, 0.8, 1, 1.15, 1.3];
 
-function eventStates(events: { beat: number; duration: keyof typeof DURATION_BEATS; rest: boolean }[], beat: number, playing: boolean, expectedBeat: number | null): EventState[] {
+function eventStates(events: PromptEvent[], beat: number, playing: boolean, expectedBeat: number | null): EventState[] {
   return events.map((e) => {
     if (e.rest) return 'pending';
-    if (expectedBeat !== null) return Math.abs(e.beat - expectedBeat) < 1e-6 ? 'current' : 'pending';
+    // In play along, light the notes to strike now; one that is only held over by a tie is not asked for again.
+    if (expectedBeat !== null) return Math.abs(e.beat - expectedBeat) < 1e-6 && (e.held?.length ?? 0) < e.notes.length ? 'current' : 'pending';
     if (!playing) return 'pending';
     return beat >= e.beat && beat < e.beat + DURATION_BEATS[e.duration] ? 'current' : 'pending';
   });
@@ -80,9 +81,9 @@ export function FreePlayScreen({ initialPieceId, keyboardSize, keyLabels, micInp
   const nextPrompt = piece && nextBar !== null ? barPrompt(piece, nextBar) : null;
   const listening = player.playing && mode === 'listen';
   const expectedBeat = mode === 'wait' && player.playing && player.expected.length ? player.beatInBar : null;
-  const trebleStates = bar ? eventStates(bar.treble, player.beatInBar, listening, hands !== 'left' ? expectedBeat : null) : [];
-  const bassStates = bar ? eventStates(bar.bass, player.beatInBar, listening, hands !== 'right' ? expectedBeat : null) : [];
-  const keepVisible = [...player.activeTreble, ...player.activeBass, ...player.expected];
+  const voiceStates = bar ? barVoices(bar).map((v) => eventStates(v.events, player.beatInBar, listening, (v.hand === 'treble' ? hands !== 'left' : hands !== 'right') ? expectedBeat : null)) : [];
+  // On a keyboard too wide for the screen, follow the keys the player has to find; otherwise the ones sounding.
+  const keepVisible = player.expected.length ? player.expected : [...player.activeTreble, ...player.activeBass];
 
   const status = !piece
     ? 'Pick a piece, or just play.'
@@ -158,7 +159,7 @@ export function FreePlayScreen({ initialPieceId, keyboardSize, keyLabels, micInp
         {piece && prompt ? (
           <div className="score">
             <div className="score__now">
-              <Staff clefMode="grand" prompt={prompt} states={trebleStates} secondaryStates={bassStates} playheadBeat={listening ? player.beatInBar : expectedBeat} />
+              <Staff clefMode="grand" prompt={prompt} voiceStates={voiceStates} playheadBeat={listening ? player.beatInBar : expectedBeat} />
             </div>
             <div className="score__next" aria-hidden="true">
               <span className="score__label">{nextPrompt ? 'Next' : 'End'}</span>
@@ -172,7 +173,7 @@ export function FreePlayScreen({ initialPieceId, keyboardSize, keyLabels, micInp
           </div>
         )}
         <div className="freeplay__bar muted small">
-          <span className="freeplay__status">{piece ? [piece.title, piece.keyLabel ?? (piece.key !== 'C' ? describeKey(piece.key) : null), status].filter(Boolean).join(' · ') : status}</span>
+          <span className="freeplay__status">{piece ? [piece.title, piece.keyLabel ?? (bar && bar.key !== 'C' ? describeKey(bar.key) : null), status].filter(Boolean).join(' · ') : status}</span>
           <button type="button" className={`btn btn--ghost mic mic--${mic.state}`} onClick={onToggleMic} aria-pressed={micInput} aria-label={micButtonLabel(micInput, mic)} title="Listen for a real piano through the microphone">
             <span aria-hidden="true">🎤</span>
             {micInput && <span className="mic__note">{micLabel(mic, (m) => midiToName(m))}</span>}

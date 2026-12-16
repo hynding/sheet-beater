@@ -89,10 +89,12 @@ export function usePlayerPiano(piece: Piece | null, mode: PlayerMode, tempoFacto
 
   const soundStep = useCallback(
     (step: Step, at: number, hands: Array<'treble' | 'bass'>) => {
-      for (const n of step.notes) {
-        if (!hands.includes(n.hand)) continue;
+      const notes = step.notes.filter((n) => hands.includes(n.hand));
+      // Each note of a thick chord is played a little softer, as a pianist would, so chords do not drown the tune.
+      const level = 1 / Math.sqrt(Math.max(1, notes.length / 2));
+      for (const n of notes) {
         const dur = n.beats * secondsPerBeat;
-        synth.noteAt(n.midi, at, Math.min(2.5, dur + 0.1), n.hand === 'treble' ? 0.8 : 0.55);
+        synth.noteAt(n.midi, at, Math.min(2.5, dur + 0.1), (n.hand === 'treble' ? 0.8 : 0.55) * level);
         sounding.current.push({ midi: n.midi, hand: n.hand, until: at + dur });
       }
     },

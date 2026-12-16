@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DURATION_BEATS } from './generator';
 import { PIECES } from './pieces';
-import { barPrompt, buildTimeline, parsePiece, pieceRange, splitStep, stepIndexAt, totalBeats, type PieceDefinition } from './score';
+import { barPrompt, barVoices, buildTimeline, parsePiece, pieceRange, splitStep, stemPlan, stepIndexAt, totalBeats, type PieceDefinition } from './score';
 
 const def = (patch: Partial<PieceDefinition>): PieceDefinition => ({
   id: 't',
@@ -54,20 +54,159 @@ describe('score notation', () => {
   });
 });
 
+describe('full-score notation', () => {
+  it('strikes a tied note once and holds it for the whole tie', () => {
+    const piece = parsePiece(def({ treble: 'C4/q~ C4/q D4/h', bass: 'r/wr' }));
+    const steps = buildTimeline(piece);
+    expect(steps.map((s) => s.beat)).toEqual([0, 2]);
+    expect(steps[0].notes).toEqual([{ midi: 60, beats: 2, hand: 'treble' }]);
+    expect(piece.bars[0].treble[1].held).toEqual([60]);
+  });
+
+  it('carries a tie over the bar line', () => {
+    const piece = parsePiece(def({ treble: 'C4/w~ | C4/h D4/h', bass: 'r/wr | r/wr' }));
+    expect(piece.bars[1].treble[0].held).toEqual([60]);
+    const steps = buildTimeline(piece);
+    expect(steps.map((s) => s.beat)).toEqual([0, 6]);
+    expect(steps[0].notes[0].beats).toBe(6);
+  });
+
+  it('ties only the notes two chords share', () => {
+    const piece = parsePiece(def({ treble: '[C4,E4]/h~ [C4,G4]/h', bass: 'r/wr' }));
+    const steps = buildTimeline(piece);
+    expect(steps[0].notes).toEqual([
+      { midi: 60, beats: 4, hand: 'treble' },
+      { midi: 64, beats: 2, hand: 'treble' },
+    ]);
+    expect(steps[1].treble.map((n) => n.midi)).toEqual([67]); // only the G is struck
+    expect(splitStep(steps[1], 'right').want).toEqual([67]);
+  });
+
+  it('reads a second voice, lined up with invisible rests', () => {
+    const piece = parsePiece(def({ treble: '[E4,G4]/w & s/h C4/q C4/q', bass: 'r/wr' }));
+    const bar = piece.bars[0];
+    expect(bar.treble2?.map((e) => [e.beat, e.hidden ?? false])).toEqual([[0, true], [2, false], [3, false]]);
+    expect(barVoices(bar).map((v) => v.hand)).toEqual(['treble', 'treble', 'bass']);
+    expect(buildTimeline(piece).map((s) => s.treble.map((n) => n.midi))).toEqual([[64, 67], [60], [60]]);
+    // Where both voices are on the staff the first is stemmed up and the second down.
+    expect(stemPlan(barVoices(bar)).slice(0, 2)).toEqual([['up'], [null, 'down', 'down']]);
+  });
+
+  it('strikes a key once when two voices of a hand write it together', () => {
+    const piece = parsePiece(def({ treble: 'C4/h D4/h & C4/w', bass: 'r/wr' }));
+    expect(buildTimeline(piece)[0].notes).toEqual([{ midi: 60, beats: 4, hand: 'treble' }]);
+  });
+
+  it('moves notes to the other staff and writes 8va passages an octave low', () => {
+    const piece = parsePiece(def({ treble: '@bass C3/h @treble 8va C6/q loco C5/q', bass: 'r/wr' }));
+    const [low, high, plain] = piece.bars[0].treble;
+    expect(low.staff).toBe('bass');
+    expect(high.staff).toBeUndefined();
+    expect(high.ottava).toBe(true);
+    expect(high.notes[0].midi).toBe(84); // sounds where it is named
+    expect(plain.ottava).toBeUndefined();
+  });
+
+  it('plays parts in order with their own key, repeats, endings and octave', () => {
+    const piece = parsePiece(
+      def({
+        treble: undefined,
+        bass: undefined,
+        parts: [
+          { treble: 'C4/w | D4/w', bass: 'r/wr | r/wr', repeatStart: true },
+          { treble: 'E4/w', bass: 'r/wr', volta: 1, repeatEnd: true },
+          { treble: 'C4/w | D4/w', bass: 'C3/w | r/wr', repeatStart: true, ottava: true },
+          { treble: 'Bb4/w', bass: 'r/wr', volta: 2, key: 'F' },
+        ],
+      }),
+    );
+    expect(piece.bars).toHaveLength(6);
+    expect(piece.bars.map((b) => b.treble[0].notes[0].midi)).toEqual([60, 62, 64, 72, 74, 70]);
+    expect(piece.bars[3].treble[0].ottava).toBe(true);
+    expect(piece.bars[3].bass[0].notes[0].midi).toBe(48); // the left hand stays where it is
+    expect(piece.bars.map((b) => [b.repeatStart ?? false, b.repeatEnd ?? false, b.volta ?? 0])).toEqual([
+      [true, false, 0], [false, false, 0], [false, true, 1], [true, false, 0], [false, false, 0], [false, false, 2],
+    ]);
+    expect(piece.bars[5].key).toBe('F');
+    expect(piece.bars[5].treble[0].notes[0].accidental).toBe(''); // B flat is in the key of F
+    expect(barPrompt(piece, 5)).toMatchObject({ key: 'F', score: { volta: 2, final: true } });
+  });
+
+  it('rejects a tied rest, a third voice and a short second voice', () => {
+    expect(() => parsePiece(def({ treble: 'r/wr~' }))).toThrow(/Bad|tied/);
+    expect(() => parsePiece(def({ treble: 'C4/w & E4/w & G4/w' }))).toThrow(/two voices/);
+    expect(() => parsePiece(def({ treble: 'C4/w & E4/h' }))).toThrow(/treble2 bar 1/);
+  });
+
+  it('asks for more room around the staves only when the notes need it', () => {
+    expect(parsePiece(def({})).layout).toEqual({ above: 5, gap: 7, below: 5 });
+    const high = parsePiece(def({ treble: 'E6/w & C5/w' }));
+    expect(high.layout.above).toBeGreaterThan(7); // three ledger lines and a stem above them
+  });
+});
+
+describe('The Entertainer', () => {
+  const piece = PIECES[0];
+  const steps = buildTimeline(piece);
+  const midis = (events: { notes: { midi: number }[] }[]) => events.map((e) => e.notes.map((n) => n.midi));
+
+  it('is the whole rag: 152 bars with every repeat played out', () => {
+    expect(piece.bars).toHaveLength(152);
+    // Every key struck in the 1902 first edition, checked against a reference performance of that score.
+    expect(steps.reduce((n, s) => n + s.notes.length, 0)).toBe(2621);
+    const range = pieceRange(piece);
+    expect([range.low, range.high]).toEqual([29, 95]); // F1 to B6
+  });
+
+  it('opens with the introduction in octaves, both hands on the upper staff', () => {
+    expect(midis(piece.bars[0].treble)).toEqual([[86], [88], [84], [81], [81], [83], [79]]);
+    expect(midis(piece.bars[0].bass)).toEqual([[74], [76], [72], [69], [69], [71], [67]]);
+    expect(piece.bars[0].bass.every((e) => e.staff === 'treble')).toBe(true);
+    expect(piece.bars[0].treble[3].tie).toBe(true);
+  });
+
+  it('has the tune of the first strain: E C E C E C, the last C tied over the bar', () => {
+    const bar = piece.bars[4];
+    expect(bar.repeatStart).toBe(true);
+    expect(midis(piece.bars[3].treble).slice(-2)).toEqual([[62], [63]]); // the D, D sharp pick-up
+    expect(midis(bar.treble)).toEqual([[64], [72], [64], [72], [64], [72]]);
+    expect(bar.treble.map((e) => e.duration)).toEqual(['16', '8', '16', '8', '16', '16']);
+    expect(piece.bars[5].treble[0].held).toEqual([72]);
+    expect(midis(bar.bass)).toEqual([[48], [52, 55, 60], [43, 55], [55, 58, 60]]);
+  });
+
+  it('plays the second strain an octave higher the second time', () => {
+    const first = piece.bars[36];
+    const again = piece.bars[52];
+    expect(again.treble[0].notes.map((n) => n.midi)).toEqual(first.treble[0].notes.map((n) => n.midi + 12));
+    expect(again.treble.every((e) => e.rest || e.ottava)).toBe(true);
+    expect(midis(again.bass)).toEqual(midis(first.bass));
+    expect([piece.bars[51].volta, piece.bars[51].repeatEnd, piece.bars[67].volta]).toEqual([1, true, 2]);
+  });
+
+  it('moves to F for the trio, with its second voice, and comes back to C', () => {
+    expect(piece.bars.map((b) => b.key).filter((k, i, all) => k !== all[i - 1])).toEqual(['C', 'F', 'C']);
+    expect(piece.bars[84].key).toBe('F');
+    expect(piece.bars[85].treble2).toBeDefined();
+    expect(piece.bars[116].key).toBe('C');
+    expect(piece.bars[151].treble.map((e) => e.rest)).toEqual([false, false, true]);
+  });
+});
+
 describe('built-in pieces', () => {
   it('parse, fill every bar in both hands and expose a two-part prompt', () => {
     expect(PIECES.map((p) => p.id)).toEqual(['entertainer', 'moonlight', 'canon']);
     for (const piece of PIECES) {
       expect(piece.bars.length).toBeGreaterThanOrEqual(8);
       for (const bar of piece.bars) {
-        for (const hand of [bar.treble, bar.bass]) {
-          expect(hand.reduce((s, e) => s + DURATION_BEATS[e.duration], 0)).toBeCloseTo(piece.barBeats);
+        for (const voice of barVoices(bar)) {
+          expect(voice.events.reduce((s, e) => s + DURATION_BEATS[e.duration], 0)).toBeCloseTo(piece.barBeats);
         }
       }
       const prompt = barPrompt(piece, 0);
-      expect(prompt.secondary?.clef).toBe('bass');
+      expect(prompt.score?.voices.map((v) => v.hand)).toEqual(expect.arrayContaining(['treble', 'bass']));
       const range = pieceRange(piece);
-      expect(range.high - range.low).toBeLessThan(60);
+      expect(range.high - range.low).toBeLessThan(72);
       const steps = buildTimeline(piece);
       expect(steps.length).toBeGreaterThan(10);
       expect(steps.reduce((s, st) => s + st.gap, 0)).toBeCloseTo(totalBeats(piece) - steps[0].beat);

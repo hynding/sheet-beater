@@ -39,8 +39,16 @@ class Synth {
     if (!Ctor) return null;
     this.ctx = new Ctor();
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.5;
-    this.master.connect(this.ctx.destination);
+    this.master.gain.value = 0.4;
+    // Full chords in both hands add up to more than the output can carry, which
+    // crackles. A limiter holds the loudest moments back and leaves the rest alone.
+    const limiter = this.ctx.createDynamicsCompressor();
+    limiter.threshold.value = -8;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.15;
+    this.master.connect(limiter).connect(this.ctx.destination);
     return this.ctx;
   }
 
