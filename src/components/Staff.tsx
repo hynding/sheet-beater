@@ -3,7 +3,7 @@ import { Accidental, Annotation, Beam, Dot, Formatter, Fraction, ModifierContext
 import type { ClefMode } from '../music/difficulty';
 import { DURATION_BEATS, labelFor, type Prompt } from '../music/generator';
 import { spellingToVexKey } from '../music/notes';
-import { decorateScoreStaves, drawScore, drawVolta, scoreGeometry } from './scoreRender';
+import { SCORE_END_ROOM, decorateScoreStaves, drawScore, drawVolta, scoreGeometry, scoreNoteRoom } from './scoreRender';
 import { useElementSize } from './useElementSize';
 
 export type EventState = 'pending' | 'current' | 'correct' | 'wrong';
@@ -87,23 +87,34 @@ export function Staff({ clefMode, prompt, states = [], voiceStates, labels = fal
     const score = clefMode === 'grand' ? prompt?.score : undefined;
     const geometry = score ? scoreGeometry(score.layout) : { trebleY: TREBLE_Y, bassY: clefMode === 'grand' ? BASS_Y : TREBLE_Y, height: clefMode === 'grand' ? GRAND_HEIGHT : SINGLE_HEIGHT };
     const logicalHeight = geometry.height;
-    const scale = Math.min(width / LOGICAL_WIDTH, height / logicalHeight);
+    const key = prompt?.key ?? 'C';
+    const decorate = (stave: Stave, staff: Prompt['clef']) => {
+      // A score's staff may be showing another clef for a while; the bar opens with whichever is in force.
+      stave.addClef(score?.clefs?.[staff]?.[0].clef ?? staff);
+      if (key !== 'C') stave.addKeySignature(key);
+      if (prompt?.timeSignature) stave.addTimeSignature(score?.cutTime ? 'C|' : `${prompt.timeSignature[0]}/${prompt.timeSignature[1]}`);
+      return stave;
+    };
+
+    let scale = Math.min(width / LOGICAL_WIDTH, height / logicalHeight);
     // Notes are as large as the height allows; a score then takes the width that is left over.
-    const logicalWidth = score ? Math.min(SCORE_MAX_WIDTH, Math.max(LOGICAL_WIDTH, width / scale)) : LOGICAL_WIDTH;
+    let logicalWidth = score ? Math.min(SCORE_MAX_WIDTH, Math.max(LOGICAL_WIDTH, width / scale)) : LOGICAL_WIDTH;
+    if (score) {
+      // A crowded bar is drawn smaller rather than with its notes on top of each other.
+      const lead = decorate(new Stave(STAVE_X, 0, logicalWidth), 'treble').getNoteStartX();
+      const needed = lead + scoreNoteRoom(score) + SCORE_END_ROOM + STAVE_X;
+      if (needed > logicalWidth) {
+        logicalWidth = needed;
+        scale = Math.min(scale, width / needed);
+      }
+    }
     const staveWidth = logicalWidth - 2 * STAVE_X;
     const renderer = new Renderer(host, Renderer.Backends.SVG);
     renderer.resize(Math.floor(logicalWidth * scale), Math.floor(logicalHeight * scale));
     const ctx = renderer.getContext();
     ctx.scale(scale, scale);
 
-    const key = prompt?.key ?? 'C';
     const staves: Partial<Record<Prompt['clef'], Stave>> = {};
-    const decorate = (stave: Stave, clef: Prompt['clef']) => {
-      stave.addClef(clef);
-      if (key !== 'C') stave.addKeySignature(key);
-      if (prompt?.timeSignature) stave.addTimeSignature(`${prompt.timeSignature[0]}/${prompt.timeSignature[1]}`);
-      return stave;
-    };
     if (clefMode === 'treble' || clefMode === 'grand') staves.treble = decorate(new Stave(STAVE_X, geometry.trebleY, staveWidth), 'treble');
     if (clefMode === 'bass' || clefMode === 'grand') staves.bass = decorate(new Stave(STAVE_X, geometry.bassY, staveWidth), 'bass');
     if (score && staves.treble && staves.bass) decorateScoreStaves(score, { treble: staves.treble, bass: staves.bass });

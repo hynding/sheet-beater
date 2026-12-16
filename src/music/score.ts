@@ -1,5 +1,5 @@
 import type { Clef, Duration } from './difficulty';
-import { DURATION_BEATS, isRest, type NoteSpec, type Prompt, type PromptEvent, type ScoreLayout, type ScoreVoice } from './generator';
+import { DURATION_BEATS, isFlagged, isRest, isTriplet, type ClefChange, type NoteSpec, type Prompt, type PromptEvent, type ScoreLayout, type ScoreVoice } from './generator';
 import { keyAccidental, type KeyName } from './keys';
 import { diatonicIndex, parseNoteName, spellingFromDiatonic, spellingToMidi, type Accidental } from './notes';
 
@@ -16,6 +16,8 @@ import { diatonicIndex, parseNoteName, spellingFromDiatonic, spellingToMidi, typ
  *   s/8             an invisible rest, to line a second voice up
  *   @bass @treble   draw what follows in this bar on that staff
  *   8va ... loco    what follows in this bar is written an octave lower under an 8va bracket
+ *   C4/8t E4/qt     triplets: three eighths (or a quarter and an eighth) in the time of one beat
+ *   clef:bass       the hand's staff changes clef here, until the next clef: (it carries over bar lines)
  */
 export interface PiecePart {
   treble: string;
@@ -42,6 +44,10 @@ export interface PieceDefinition {
   timeSignature: [number, number];
   /** Quarter notes per minute. */
   tempo: number;
+  /** 2/2 written with the alla breve sign. */
+  cutTime?: boolean;
+  /** Where the music comes from, and its licence if it has one. */
+  source?: string;
   /** A short piece is one pair of hands; a longer one lists its parts in the order they are played. */
   treble?: string;
   bass?: string;
@@ -59,12 +65,16 @@ export interface Bar {
   repeatStart?: boolean;
   repeatEnd?: boolean;
   volta?: 1 | 2;
+  /** Clefs of a staff through this bar, where they are not simply its own. */
+  clefs?: Partial<Record<Clef, ClefChange[]>>;
 }
 
 export interface Piece extends Omit<PieceDefinition, 'treble' | 'bass' | 'parts'> {
   bars: Bar[];
   /** Length of one bar in quarter-note beats. */
   barBeats: number;
+  /** The first bar that has triplets, or -1: print marks the "3" there and leaves the rest understood. */
+  firstTriplets: number;
   /** Where the staves sit in every bar. Nearly all are the same height, so the notes keep their size. */
   layouts: ScoreLayout[];
 }
@@ -87,7 +97,10 @@ export interface Step {
 
 const SLOTS = ['treble', 'treble2', 'bass', 'bass2'] as const;
 type Slot = (typeof SLOTS)[number];
-const SPACER: Partial<Record<string, Duration>> = { h: 'hr', q: 'qr', '8': '8r', '16': '16r' };
+const SPACER: Partial<Record<string, Duration>> = { w: 'wr', h: 'hr', q: 'qr', '8': '8r', '16': '16r', '32': '32r', qt: 'qtr', '8t': '8tr' };
+/** Positions are kept on a fine grid, so that a triplet and a plain note meant for the same moment get the same number. */
+const GRID = 96;
+const onGrid = (beat: number) => Math.round(beat * GRID) / GRID;
 
 function handOf(slot: Slot): Clef {
   return slot === 'treble' || slot === 'treble2' ? 'treble' : 'bass';
@@ -107,13 +120,17 @@ export function barBeatsOf(timeSignature: [number, number]): number {
   return (timeSignature[0] * 4) / timeSignature[1];
 }
 
-function parseEvents(text: string, hand: Clef, key: KeyName, bar: string): PromptEvent[] {
-  const state = new Map<number, Accidental>();
+function parseEvents(text: string, hand: Clef, bar: string): { events: PromptEvent[]; clefs: ClefChange[] } {
   let beat = 0;
   let staff: Clef = hand;
   let ottava = false;
   const events: PromptEvent[] = [];
+  const clefs: ClefChange[] = [];
   for (const token of text.trim().split(/\s+/)) {
+    if (token === 'clef:treble' || token === 'clef:bass') {
+      clefs.push({ beat, clef: token.slice(5) as Clef });
+      continue;
+    }
     if (token === '@treble' || token === '@bass') {
       staff = token.slice(1) as Clef;
       continue;
@@ -122,7 +139,7 @@ function parseEvents(text: string, hand: Clef, key: KeyName, bar: string): Promp
       ottava = token === '8va';
       continue;
     }
-    const m = /^(\[[^\]]+\]|[A-Ga-g][#bn]?-?\d|r|s)\/(\w+)(~?)$/.exec(token);
+    const m = /^(\[[^\]]+\]|[A-Ga-g](?:##|bb|[#bn])?-?\d|r|s)\/(\w+)(~?)$/.exec(token);
     if (!m) throw new Error(`Bad token "${token}" in bar "${bar}"`);
     const spacer = m[1] === 's';
     const duration = (spacer ? SPACER[m[2]] : m[2]) as Duration;
@@ -131,19 +148,19 @@ function parseEvents(text: string, hand: Clef, key: KeyName, bar: string): Promp
     if (rest && !isRest(duration)) throw new Error(`Rest "${token}" needs an r duration`);
     if (rest && m[3]) throw new Error(`A rest cannot be tied: "${token}"`);
     const names = rest ? [] : m[1].startsWith('[') ? m[1].slice(1, -1).split(',') : [m[1]];
-    const notes = names.map((name) => noteFromName(name.trim(), key, state));
+    const notes = names.map((name) => noteFromName(name.trim()));
     const event: PromptEvent = { notes, duration, beat, rest };
     if (m[3]) event.tie = true;
     if (spacer) event.hidden = true;
     if (!spacer && staff !== hand) event.staff = staff;
     if (!rest && ottava) event.ottava = true;
     events.push(event);
-    beat += DURATION_BEATS[duration];
+    beat = onGrid(beat + DURATION_BEATS[duration]);
   }
-  return events;
+  return { events, clefs };
 }
 
-function parseHand(text: string, hand: Clef, key: KeyName): Array<{ main: PromptEvent[]; second?: PromptEvent[] }> {
+function parseHand(text: string, hand: Clef, key: KeyName): Array<{ main: PromptEvent[]; second?: PromptEvent[]; clefs: ClefChange[] }> {
   return text
     .split('|')
     .map((bar) => bar.trim())
@@ -151,19 +168,40 @@ function parseHand(text: string, hand: Clef, key: KeyName): Array<{ main: Prompt
     .map((bar) => {
       const voices = bar.split('&');
       if (voices.length > 2) throw new Error(`More than two voices in bar "${bar}"`);
-      const main = parseEvents(voices[0], hand, key, bar);
-      return voices.length === 2 ? { main, second: parseEvents(voices[1], hand, key, bar) } : { main };
+      const main = parseEvents(voices[0], hand, bar);
+      const second = voices.length === 2 ? parseEvents(voices[1], hand, bar) : null;
+      writeAccidentals(second ? [main.events, second.events] : [main.events], hand, key);
+      const clefs = [...main.clefs, ...(second?.clefs ?? [])].sort((a, b) => a.beat - b.beat);
+      return second ? { main: main.events, second: second.events, clefs } : { main: main.events, clefs };
     });
 }
 
-function noteFromName(name: string, key: KeyName, state: Map<number, Accidental>): NoteSpec {
+/** A note as named, carrying the accidental it sounds with until writeAccidentals decides what is printed. */
+function noteFromName(name: string): NoteSpec {
   const { index, accidental } = parseNoteName(name.replace(/^([a-g])/, (c) => c.toUpperCase()));
   const spelling = spellingFromDiatonic(index);
   const sounding: Accidental = accidental === 'n' ? '' : accidental;
-  const inForce = state.get(index) ?? keyAccidental(key, spelling.letter);
-  const written: Accidental = sounding === inForce ? '' : sounding === '' ? 'n' : sounding;
-  state.set(index, sounding);
-  return { ...spelling, accidental: written, midi: spellingToMidi({ ...spelling, accidental: sounding }), index };
+  return { ...spelling, accidental: sounding, midi: spellingToMidi({ ...spelling, accidental: sounding }), index };
+}
+
+/**
+ * Works out the accidental printed on each note of one hand's bar. A sign
+ * holds for its line or space on that staff to the end of the bar, for both
+ * voices, so the second voice does not repeat what the first has just shown.
+ */
+function writeAccidentals(voices: PromptEvent[][], hand: Clef, key: KeyName): void {
+  const state = new Map<string, Accidental>();
+  const inOrder = voices.flatMap((events, voice) => events.map((event) => ({ event, voice }))).sort((a, b) => a.event.beat - b.event.beat || a.voice - b.voice);
+  for (const { event } of inOrder) {
+    const staff = event.staff ?? hand;
+    event.notes = event.notes.map((note) => {
+      const place = `${staff}:${note.index}`;
+      const sounding = note.accidental;
+      const inForce = state.get(place) ?? keyAccidental(key, note.letter);
+      state.set(place, sounding);
+      return { ...note, accidental: sounding === inForce ? '' : sounding === '' ? 'n' : sounding };
+    });
+  }
 }
 
 /** Moves the right hand up an octave and marks it to be written where it was. */
@@ -199,6 +237,8 @@ export function parsePiece(def: PieceDefinition): Piece {
   if (parts.length === 0) throw new Error(`${def.title}: no music`);
   const barBeats = barBeatsOf(def.timeSignature);
   const bars: Bar[] = [];
+  // The clef each staff is showing; a change stays in force until the next one, across bars and parts.
+  const showing: Record<Clef, Clef> = { treble: 'treble', bass: 'bass' };
   for (const part of parts) {
     const key = part.key ?? def.key;
     const treble = parseHand(part.treble, 'treble', key);
@@ -222,6 +262,25 @@ export function parsePiece(def: PieceDefinition): Piece {
       if (part.repeatStart && i === 0) bar.repeatStart = true;
       if (part.repeatEnd && i === treble.length - 1) bar.repeatEnd = true;
       if (part.volta) bar.volta = part.volta;
+      for (const [hand, changes] of [['treble', t.clefs], ['bass', bass[i].clefs]] as const) {
+        if (showing[hand] === hand && changes.length === 0) continue;
+        const through: ClefChange[] = [{ beat: 0, clef: showing[hand] }];
+        for (const change of changes) {
+          if (change.beat === 0) through[0] = change;
+          else through.push(change);
+          showing[hand] = change.clef;
+        }
+        (bar.clefs ??= {})[hand] = through;
+      }
+      if (bar.clefs) {
+        for (const slot of SLOTS) {
+          for (const e of bar[slot] ?? []) {
+            const staff = e.staff ?? handOf(slot);
+            const clef = [...(bar.clefs[staff] ?? [])].reverse().find((c) => c.beat <= e.beat + 1e-9)?.clef ?? staff;
+            if (clef !== staff) e.clef = clef;
+          }
+        }
+      }
       bars.push(bar);
     });
   }
@@ -230,7 +289,8 @@ export function parsePiece(def: PieceDefinition): Piece {
   void _t;
   void _b;
   void _p;
-  return { ...rest, bars, barBeats, layouts: scoreLayouts(bars, def.timeSignature) };
+  const firstTriplets = bars.findIndex((bar) => barVoices(bar).some((v) => v.events.some((e) => isTriplet(e.duration) && !e.hidden)));
+  return { ...rest, bars, barBeats, firstTriplets, layouts: scoreLayouts(bars, def.timeSignature, firstTriplets) };
 }
 
 const STAFF_EDGES: Record<Clef, { top: number; bottom: number }> = {
@@ -241,6 +301,12 @@ const STAFF_EDGES: Record<Clef, { top: number; bottom: number }> = {
 const STEM_SPACES = 3.5;
 /** A beam is thick, may slope, and doubles for sixteenths, so beamed stems reach a little further. */
 const BEAM_SPACES = 4;
+/** A third beam makes the stems under it that much longer. */
+const THIRD_BEAM_SPACES = 0.75;
+/** The "3" over a triplet stands this far beyond its beam. */
+const TRIPLET_MARK_SPACES = 2;
+/** ...and at least this far outside the staff. */
+const TRIPLET_MARK_CLEAR = 3.25;
 const HEAD_SPACES = 1;
 /** The engraver draws "8va" and its dashed line this far above the height it is given: where the ink starts and ends. */
 const OTTAVA_INK = { from: 2, to: 3.5 };
@@ -287,12 +353,12 @@ interface Extent {
  * note by its place on the staff, a beamed group by its average), and from
  * that how far the bar reaches above, between and below the staves.
  */
-function barExtent(bar: Bar, groupBeats: number): Extent {
+function barExtent(bar: Bar, groupBeats: number, tripletMarks: boolean): Extent {
   const voices = barVoices(bar);
   const plan = stemPlan(voices);
   const extent: Extent = { above: 0, trebleBelow: 0, bassAbove: 0, below: 0, ottavaAbove: null };
-  const reach = (staff: Clef, index: number, up: number, down: number, ottava: boolean) => {
-    const { top, bottom } = STAFF_EDGES[staff];
+  const reach = (staff: Clef, clef: Clef, index: number, up: number, down: number, ottava: boolean) => {
+    const { top, bottom } = STAFF_EDGES[clef];
     const above = (index - top) / 2 + up;
     const below = (bottom - index) / 2 + down;
     if (staff === 'treble') {
@@ -304,31 +370,37 @@ function barExtent(bar: Bar, groupBeats: number): Extent {
       extent.below = Math.max(extent.below, below);
     }
   };
-  type Item = { staff: Clef; indexes: number[]; forced: 'up' | 'down' | null; ottava: boolean; stemmed: boolean };
+  type Item = { staff: Clef; clef: Clef; indexes: number[]; forced: 'up' | 'down' | null; ottava: boolean; stemmed: boolean; fine: boolean; triplet: boolean };
+  const middle = (g: Item) => (STAFF_EDGES[g.clef].top + STAFF_EDGES[g.clef].bottom) / 2;
   const settle = (group: Item[]) => {
     if (group.length === 0) return;
     const crossing = group.some((g) => g.staff !== group[0].staff);
     const forced = group.find((g) => g.forced)?.forced ?? null;
     // Free stems go up when the notes sit below the middle line on balance, as the engraver decides it.
-    const lean = group.reduce((sum, g) => sum + g.indexes.reduce((s, i) => s + i - (STAFF_EDGES[g.staff].top + STAFF_EDGES[g.staff].bottom) / 2, 0), 0);
+    const lean = group.reduce((sum, g) => sum + g.indexes.reduce((s, i) => s + i - middle(g), 0), 0);
     const lone = group.length === 1 ? group[0] : null;
-    const loneLean = lone ? (lone.indexes[0] + lone.indexes[lone.indexes.length - 1]) / 2 - (STAFF_EDGES[lone.staff].top + STAFF_EDGES[lone.staff].bottom) / 2 : 0;
+    const loneLean = lone ? (lone.indexes[0] + lone.indexes[lone.indexes.length - 1]) / 2 - middle(lone) : 0;
     for (const g of group) {
       const up = crossing ? g.staff === 'bass' : forced ? forced === 'up' : lone ? loneLean < 0 : lean < 0;
       // A beam sits a stem's length beyond the outermost note of its group, so every note under it reaches that far.
-      const same = group.filter((o) => o.staff === g.staff).flatMap((o) => o.indexes);
+      const same = group.filter((o) => o.staff === g.staff && o.clef === g.clef).flatMap((o) => o.indexes);
       const high = Math.max(...same);
       const low = Math.min(...same);
-      for (const index of g.indexes) reach(g.staff, index, HEAD_SPACES, HEAD_SPACES, g.ottava);
-      const stem = lone ? STEM_SPACES : BEAM_SPACES;
-      if (g.stemmed) reach(g.staff, up ? high : low, up ? stem : HEAD_SPACES, up ? HEAD_SPACES : stem, g.ottava);
+      for (const index of g.indexes) reach(g.staff, g.clef, index, HEAD_SPACES, HEAD_SPACES, g.ottava);
+      const stem = (lone ? STEM_SPACES : BEAM_SPACES) + (group.some((o) => o.fine) ? THIRD_BEAM_SPACES : 0) + (tripletMarks && group.some((o) => o.triplet) ? TRIPLET_MARK_SPACES : 0);
+      if (g.stemmed) reach(g.staff, g.clef, up ? high : low, up ? stem : HEAD_SPACES, up ? HEAD_SPACES : stem, g.ottava);
+      // The "3" never sits inside the staff, however low the beam is.
+      if (tripletMarks && g.triplet) {
+        const side = g.staff === 'treble' ? (up ? 'above' : 'trebleBelow') : up ? 'bassAbove' : 'below';
+        extent[side] = Math.max(extent[side], TRIPLET_MARK_CLEAR);
+      }
     }
   };
   voices.forEach((voice, vi) => {
     let group: Item[] = [];
     let groupAt = -1;
     voice.events.forEach((e, ei) => {
-      const beamable = !e.rest && !e.hidden && DURATION_BEATS[e.duration] < 1;
+      const beamable = !e.rest && !e.hidden && isFlagged(e.duration);
       const at = Math.floor(e.beat / groupBeats + 1e-9);
       if (!beamable || at !== groupAt) {
         settle(group);
@@ -336,12 +408,16 @@ function barExtent(bar: Bar, groupBeats: number): Extent {
         groupAt = at;
       }
       if (e.rest || e.hidden) return;
+      const staff = e.staff ?? voice.hand;
       const item: Item = {
-        staff: e.staff ?? voice.hand,
+        staff,
+        clef: e.clef ?? staff,
         indexes: e.notes.map((n) => n.index - (e.ottava ? 7 : 0)).sort((a, b) => a - b),
         forced: plan[vi][ei],
         ottava: !!e.ottava,
         stemmed: !e.duration.startsWith('w'),
+        fine: e.duration.startsWith('32'),
+        triplet: isTriplet(e.duration),
       };
       if (beamable) group.push(item);
       else settle([item]);
@@ -358,9 +434,9 @@ function barExtent(bar: Bar, groupBeats: number): Extent {
  * The staves hold their position for as many bars in a row as can share one,
  * and move only when the music reaches further up or down than it allows.
  */
-function scoreLayouts(bars: Bar[], timeSignature: [number, number]): ScoreLayout[] {
+function scoreLayouts(bars: Bar[], timeSignature: [number, number], firstTriplets: number): ScoreLayout[] {
   const groupBeats = timeSignature[1] === 8 ? 1.5 : 1;
-  const extents = bars.map((bar) => barExtent(bar, groupBeats));
+  const extents = bars.map((bar, i) => barExtent(bar, groupBeats, i === firstTriplets));
   // An ending bracket keeps one height for all of its bars.
   const volta: Array<number | undefined> = bars.map(() => undefined);
   for (let i = 0; i < bars.length; ) {
@@ -444,6 +520,9 @@ export function barPrompt(piece: Piece, bar: number): Prompt {
     score: {
       voices: barVoices(b),
       layout: piece.layouts[bar],
+      clefs: b.clefs,
+      cutTime: piece.cutTime,
+      tripletMarks: bar === piece.firstTriplets ? 1 : 0,
       repeatStart: b.repeatStart,
       repeatEnd: b.repeatEnd,
       volta: b.volta,

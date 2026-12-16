@@ -5,8 +5,8 @@
 
 export const NOTE_LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const;
 export type Letter = (typeof NOTE_LETTERS)[number];
-/** Accidental written next to a note. 'n' is an explicit natural sign. */
-export type Accidental = '' | '#' | 'b' | 'n';
+/** Accidental written next to a note. 'n' is an explicit natural sign; '##' and 'bb' are the double sharp and flat. */
+export type Accidental = '' | '#' | 'b' | 'n' | '##' | 'bb';
 
 export interface Spelling {
   letter: Letter;
@@ -24,7 +24,7 @@ const WHITE_OFFSET = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
 export const MIDDLE_C = 60;
 
 export function accidentalOffset(a: Accidental): number {
-  return a === '#' ? 1 : a === 'b' ? -1 : 0;
+  return a === '#' ? 1 : a === 'b' ? -1 : a === '##' ? 2 : a === 'bb' ? -2 : 0;
 }
 
 export function isBlackKey(midi: number): boolean {
@@ -67,7 +67,7 @@ export function spellingToVexKey(s: Spelling): string {
 }
 
 export function spellingToLabel(s: Spelling): string {
-  const acc = s.accidental === 'n' ? '♮' : s.accidental;
+  const acc = s.accidental === 'n' ? '♮' : s.accidental === '##' ? '𝄪' : s.accidental === 'bb' ? '𝄫' : s.accidental;
   return `${s.letter}${acc}${s.octave}`;
 }
 
@@ -85,11 +85,11 @@ export function spellingFromDiatonic(index: number, accidental: Accidental = '')
   return { letter, accidental, octave };
 }
 
-/** Parse "F#4", "Bb3", "C4" into a diatonic index and accidental. */
+/** Parse "F#4", "Bb3", "C4", "F##4" into a diatonic index and accidental. */
 export function parseNoteName(name: string): { index: number; accidental: Accidental } {
-  const m = /^([A-G])([#bn]?)(-?\d)$/.exec(name);
+  const m = /^([A-G])(##|bb|[#bn])?(-?\d)$/.exec(name);
   if (!m) throw new Error(`Bad note name: ${name}`);
-  return { index: diatonicIndex(m[1] as Letter, Number(m[3])), accidental: m[2] as Accidental };
+  return { index: diatonicIndex(m[1] as Letter, Number(m[3])), accidental: (m[2] ?? '') as Accidental };
 }
 
 /** Index of a white key counting from MIDI 0 (C-1). Black keys map to the white key below. */

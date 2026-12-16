@@ -37,6 +37,8 @@ export interface PromptEvent {
   ottava?: boolean;
   /** A rest that takes up time without being drawn (lines up a second voice). */
   hidden?: boolean;
+  /** The clef its staff shows at this moment, when that is not the staff's usual one. */
+  clef?: Clef;
 }
 
 /** One melodic line of a score bar. A staff can carry two: the first is stemmed up, the second down. */
@@ -56,10 +58,22 @@ export interface ScoreLayout {
   ottava?: number;
 }
 
+/** A staff showing another clef than its usual one, from this beat of the bar on. */
+export interface ClefChange {
+  beat: number;
+  clef: Clef;
+}
+
 /** A bar of a two-hand score (player piano). */
 export interface PromptScore {
   voices: ScoreVoice[];
   layout: ScoreLayout;
+  /** Clefs of a staff through the bar, where they are not simply its own; the first entry is the clef the bar opens with. */
+  clefs?: Partial<Record<Clef, ClefChange[]>>;
+  /** 2/2 written with the alla breve sign. */
+  cutTime?: boolean;
+  /** How many triplet groups of this bar carry their "3"; print marks the first and leaves the rest understood. */
+  tripletMarks?: number;
   repeatStart?: boolean;
   repeatEnd?: boolean;
   /** Number of the first or second ending this bar belongs to. */
@@ -82,9 +96,24 @@ export interface Prompt {
 }
 
 export const DURATION_BEATS: Record<Duration, number> = {
-  w: 4, wd: 6, h: 2, hd: 3, q: 1, qd: 1.5, '8': 0.5, '8d': 0.75, '16': 0.25,
-  wr: 4, hr: 2, qr: 1, '8r': 0.5, '16r': 0.25,
+  w: 4, wd: 6, h: 2, hd: 3, q: 1, qd: 1.5, '8': 0.5, '8d': 0.75, '16': 0.25, '32': 0.125,
+  wr: 4, hr: 2, qr: 1, '8r': 0.5, '16r': 0.25, '32r': 0.125,
+  qt: 2 / 3, '8t': 1 / 3, qtr: 2 / 3, '8tr': 1 / 3,
 };
+
+export function isTriplet(d: Duration): boolean {
+  return d.includes('t');
+}
+
+/** The note value as it is written: a triplet eighth looks like any other eighth. */
+export function writtenDuration(d: Duration): string {
+  return d.replace('t', '');
+}
+
+/** Eighths and shorter carry flags, and are joined by beams within a beat. */
+export function isFlagged(d: Duration): boolean {
+  return /^(8|16|32)/.test(d);
+}
 
 export function isRest(d: Duration): boolean {
   return d.endsWith('r');

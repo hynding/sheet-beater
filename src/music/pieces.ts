@@ -1,7 +1,10 @@
+import { CANON } from './canon';
+import { MOONLIGHT } from './moonlight';
 import { parsePiece, type Piece, type PieceDefinition, type PiecePart } from './score';
 
 /**
- * Public-domain pieces for the player piano.
+ * Pieces for the player piano. The music itself is in the public domain; two
+ * of the engravings the notes were taken from carry Creative Commons licences.
  *
  * The Entertainer is the complete piece as Joplin published it in 1902: every
  * note of both hands, with its ties, repeats and first and second endings.
@@ -9,8 +12,11 @@ import { parsePiece, type Piece, type PieceDefinition, type PiecePart } from './
  * edition (mutopiaproject.org, piece 263). Not carried over: slurs, accents
  * and dynamics. Numbers after each bar are bar numbers in the printed score.
  *
- * The other two are short excerpts in simplified arrangements written for
- * this app.
+ * The Moonlight Sonata's first movement is complete as well, and the Canon in
+ * D has the whole of its first violin part over the bass. Each is in its own
+ * file, with its source and licence at the top:
+ * moonlight.ts (Creative Commons Attribution-ShareAlike 2.5) and canon.ts
+ * (Creative Commons Attribution 4.0).
  */
 
 type Hands = { treble: string; bass: string };
@@ -337,69 +343,14 @@ const DEFINITIONS: PieceDefinition[] = [
     title: 'The Entertainer',
     composer: 'Scott Joplin (1902)',
     description: 'The whole rag as first published: introduction, four strains and every repeat. "Not fast", as Joplin marked it.',
+    source: 'Notes from the Mutopia Project engraving of the first edition (piece 263), public domain.',
     key: 'C',
     timeSignature: [2, 4],
     tempo: 76,
     parts: ENTERTAINER_PARTS,
   },
-  {
-    id: 'moonlight',
-    title: 'Moonlight Sonata',
-    composer: 'Ludwig van Beethoven (1801), Piano Sonata No. 14, first movement',
-    description: 'The opening bars: a slow wash of broken chords, then the melody enters on a repeated G sharp.',
-    key: 'E',
-    keyLabel: 'C sharp minor, 4 sharps',
-    timeSignature: [12, 8],
-    tempo: 52,
-    treble: [
-      'G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8',
-      'G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8',
-      'A3/8 C#4/8 E4/8 A3/8 C#4/8 E4/8 A3/8 D4/8 F#4/8 A3/8 D4/8 F#4/8',
-      'G#3/8 B#3/8 F#4/8 G#3/8 B#3/8 F#4/8 G#3/8 C#4/8 E4/8 G#3/8 C#4/8 D#4/8',
-      '[G#3,G#4]/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8 [G#3,G#4]/8 C#4/8 [E4,G#4]/8 [G#3,G#4]/8 C#4/8 E4/8',
-      '[G#3,G#4]/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8 G#3/8 C#4/8 E4/8',
-      '[A3,A4]/8 C#4/8 E4/8 A3/8 C#4/8 E4/8 A3/8 D4/8 F#4/8 A3/8 D4/8 F#4/8',
-      '[G#3,G#4]/8 B#3/8 F#4/8 G#3/8 B#3/8 F#4/8 [G#3,G#4]/8 C#4/8 E4/8 G#3/8 C#4/8 D#4/8',
-    ].join(' | '),
-    bass: [
-      '[C#2,C#3]/wd',
-      '[B1,B2]/wd',
-      '[A1,A2]/hd [F#1,F#2]/hd',
-      '[G#1,G#2]/hd [G#1,G#2]/hd',
-      '[C#2,C#3]/wd',
-      '[C#2,C#3]/wd',
-      '[A1,A2]/hd [F#1,F#2]/hd',
-      '[G#1,G#2]/hd [G#1,G#2]/hd',
-    ].join(' | '),
-  },
-  {
-    id: 'canon',
-    title: 'Canon in D',
-    composer: 'Johann Pachelbel (c. 1680)',
-    description: 'The ground bass repeats every two bars while the melody grows from half notes to quarters to eighths.',
-    key: 'D',
-    timeSignature: [4, 4],
-    tempo: 60,
-    treble: [
-      'F#5/h E5/h',
-      'D5/h C#5/h',
-      'B4/h A4/h',
-      'B4/h C#5/h',
-      'D4/q F#4/q A4/q G4/q',
-      'F#4/q D4/q F#4/q E4/q',
-      'D4/q B3/q D4/q A4/q',
-      'G4/q B4/q A4/q G4/q',
-      'F#4/q D4/q E4/q C#5/q',
-      'D5/q F#5/q A5/q A4/q',
-      'B4/q G4/q A4/q F#4/q',
-      'D4/q D5/q D5/q C#5/q',
-      'D5/8 C#5/8 D5/8 D4/8 C#4/8 A4/8 E4/8 F#4/8',
-      'D4/8 D5/8 C#5/8 B4/8 C#5/8 F#5/8 A5/8 B5/8',
-      'G5/8 F#5/8 E5/8 G5/8 F#5/8 E5/8 D5/8 C#5/8',
-      'B4/8 A4/8 G4/8 F#4/8 E4/8 G4/8 F#4/8 E4/8',
-    ].join(' | '),
-    bass: Array.from({ length: 4 }, () => ['[D3,F#3]/h [A2,C#3]/h', '[B2,D3]/h [F#2,A2]/h', '[G2,B2]/h [D2,F#2]/h', '[G2,B2]/h [A2,C#3]/h'].join(' | ')).join(' | '),
-  },
+  MOONLIGHT,
+  CANON,
 ];
 
 export const PIECES: Piece[] = DEFINITIONS.map(parsePiece);

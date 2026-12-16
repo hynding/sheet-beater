@@ -56,7 +56,7 @@ appId: com.sheetbeater.app
 - takeScreenshot: shots/ios-05-free-play
 - tapOn: "Play"
 - extendedWaitUntil:
-    visible: "Bar [2-9] of 16"
+    visible: "Bar [2-9] of 57"
     timeout: 60000
 - takeScreenshot: shots/ios-06-player-piano
 - tapOn:

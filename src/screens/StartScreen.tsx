@@ -118,6 +118,7 @@ export function StartScreen({ tab, onTab, settings, onChange, onStartFree, progr
                   <span className="piece__meta muted small">
                     {p.bars.length} bars · {p.timeSignature[0]}/{p.timeSignature[1]} · {p.tempo} bpm
                   </span>
+                  {p.source && <span className="piece__source muted">{p.source}</span>}
                 </button>
               ))}
             </div>

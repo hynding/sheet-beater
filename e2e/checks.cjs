@@ -143,7 +143,8 @@ const CHECKS = [
     await press(page, 'button[aria-label="Stop"]', touch);
     await press(page, 'role=radio[name="Play along"]', touch);
     await press(page, 'button[aria-label="Play"]', touch);
-    await page.waitForFunction(() => document.querySelectorAll('.key--answer').length > 0, null, { timeout: 5000 });
+    // The right hand rests while the bass goes round once; the app plays those two bars itself.
+    await page.waitForFunction(() => document.querySelectorAll('.key--answer').length > 0, null, { timeout: 30000 });
     for (let step = 0; step < 8; step++) {
       const expected = await page.evaluate(() => [...document.querySelectorAll('.key--answer')].map((k) => k.getAttribute('aria-label')));
       for (const key of expected) await press(page, `button[aria-label="${key}"]`, touch);

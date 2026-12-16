@@ -181,6 +181,53 @@ describe('full-score notation', () => {
   });
 });
 
+describe('triplets, clef changes and shared accidentals', () => {
+  it('fits three triplet eighths, or a quarter and an eighth, into one beat', () => {
+    const piece = parsePiece(def({ timeSignature: [2, 4], treble: 'C4/8t E4/8t G4/8t C5/qt G4/8t', bass: 'C3/q s/8t r/8tr C3/8t' }));
+    const beats = piece.bars[0].treble.map((e) => e.beat);
+    [0, 1 / 3, 2 / 3, 1, 5 / 3].forEach((beat, i) => expect(beats[i]).toBeCloseTo(beat));
+    expect(piece.firstTriplets).toBe(0);
+    expect(barPrompt(piece, 0).score?.tripletMarks).toBe(1);
+    // A triplet in one hand and one in the other meant for the same moment land on the same step.
+    const steps = buildTimeline(piece);
+    expect(steps.map((st) => st.notes.map((n) => n.midi))).toEqual([[60, 48], [64], [67], [72], [67, 48]]);
+    expect(steps[3].notes[0].beats).toBeCloseTo(2 / 3);
+  });
+
+  it('marks only the first bar of triplets with a 3', () => {
+    const piece = parsePiece(def({ timeSignature: [1, 4], treble: 'C4/q | C4/8t E4/8t G4/8t | C4/8t E4/8t G4/8t', bass: 'r/qr | r/qr | r/qr' }));
+    expect(piece.firstTriplets).toBe(1);
+    expect([0, 1, 2].map((bar) => barPrompt(piece, bar).score?.tripletMarks)).toEqual([0, 1, 0]);
+  });
+
+  it('keeps a changed clef until the next change, across bar lines', () => {
+    const piece = parsePiece(def({ treble: 'C5/h clef:bass C3/h | E3/w | E3/h clef:treble E5/h | C5/w', bass: 'r/wr | r/wr | r/wr | r/wr' }));
+    expect(piece.bars[0].clefs?.treble).toEqual([{ beat: 0, clef: 'treble' }, { beat: 2, clef: 'bass' }]);
+    expect(piece.bars[0].treble.map((e) => e.clef)).toEqual([undefined, 'bass']);
+    expect(piece.bars[1].clefs?.treble).toEqual([{ beat: 0, clef: 'bass' }]);
+    expect(piece.bars[1].treble[0].clef).toBe('bass');
+    expect(piece.bars[2].treble.map((e) => e.clef)).toEqual(['bass', undefined]);
+    expect(piece.bars[3].clefs).toBeUndefined();
+    // Low notes written in the bass clef need no room for ledger lines under the upper staff.
+    expect(piece.layouts[1].gap).toBe(piece.layouts[3].gap);
+  });
+
+  it('does not repeat an accidental the other voice has just shown', () => {
+    const piece = parsePiece(def({ treble: 'F#4/h G4/h & F#4/q A4/q F4/h', bass: 'r/wr' }));
+    expect(piece.bars[0].treble.map((e) => e.notes[0].accidental)).toEqual(['#', '']);
+    // The second voice's F sharp is the one just marked; its F natural later needs a sign of its own.
+    expect(piece.bars[0].treble2!.map((e) => e.notes[0].accidental)).toEqual(['', '', 'n']);
+  });
+
+  it('reads double sharps and double flats', () => {
+    const piece = parsePiece(def({ key: 'E', treble: 'F##4/h Bbb4/h', bass: 'r/wr' }));
+    expect(piece.bars[0].treble.map((e) => e.notes[0])).toMatchObject([
+      { letter: 'F', accidental: '##', midi: 67 },
+      { letter: 'B', accidental: 'bb', midi: 69 },
+    ]);
+  });
+});
+
 describe('The Entertainer', () => {
   const piece = PIECES[0];
   const steps = buildTimeline(piece);
@@ -239,6 +286,79 @@ describe('The Entertainer', () => {
     expect(piece.bars[85].treble2).toBeDefined();
     expect(piece.bars[116].key).toBe('C');
     expect(piece.bars[151].treble.map((e) => e.rest)).toEqual([false, false, true]);
+  });
+});
+
+describe('Moonlight Sonata, first movement', () => {
+  const piece = PIECES[1];
+  const steps = buildTimeline(piece);
+
+  it('is the whole movement in cut time: 69 bars of four quarter notes', () => {
+    expect(piece.bars).toHaveLength(69);
+    expect(piece.timeSignature).toEqual([2, 2]);
+    expect(piece.cutTime).toBe(true);
+    expect(piece.barBeats).toBe(4);
+    // Every key strike of the engraving it was converted from.
+    expect(steps.reduce((n, st) => n + st.notes.length, 0)).toBe(1144);
+  });
+
+  it('opens with triplets over octaves and brings the melody in at bar 5', () => {
+    expect(piece.firstTriplets).toBe(0);
+    expect(piece.bars[0].treble.map((e) => e.notes[0].midi)).toEqual([56, 61, 64, 56, 61, 64, 56, 61, 64, 56, 61, 64]);
+    expect(piece.bars[0].treble.every((e) => e.duration === '8t')).toBe(true);
+    expect(piece.bars[0].bass[0].notes.map((n) => n.midi)).toEqual([37, 49]);
+    expect(piece.bars[0].treble2).toBeUndefined();
+    // Dotted eighth and sixteenth on G sharp, above the triplets in a second voice.
+    expect(piece.bars[4].treble.slice(-2).map((e) => [e.notes[0].midi, e.duration])).toEqual([[68, '8d'], [68, '16']]);
+    expect(piece.bars[4].treble2).toHaveLength(12);
+  });
+
+  it('writes the upper staff in the bass clef where the hands go low, and ends there', () => {
+    expect(piece.bars[36].clefs?.treble).toEqual([{ beat: 0, clef: 'treble' }, { beat: 1, clef: 'bass' }]);
+    expect(piece.bars[37].clefs?.treble).toEqual([{ beat: 0, clef: 'bass' }]);
+    expect(piece.bars[42].clefs).toBeUndefined();
+    expect(piece.bars[68].clefs?.treble).toEqual([{ beat: 0, clef: 'bass' }]);
+    expect(piece.bars[68].treble[0].notes.map((n) => n.midi)).toEqual([52, 56, 61]);
+    expect(piece.bars[68].bass[0].notes.map((n) => n.midi)).toEqual([37, 44, 49]);
+  });
+
+  it('spells F double sharp in bar 27', () => {
+    const last = piece.bars[26].bass[piece.bars[26].bass.length - 1];
+    expect(last.notes.map((n) => [n.letter, n.accidental, n.midi])).toEqual([['F', '##', 31], ['F', '##', 43]]);
+  });
+
+  it('says where its notes come from', () => {
+    expect(piece.source).toMatch(/Mutopia.*CC BY-SA 2\.5/);
+  });
+});
+
+describe('Canon in D', () => {
+  const piece = PIECES[2];
+
+  it('is the whole canon: 57 bars, the bass pattern 28 times and a last note', () => {
+    expect(piece.bars).toHaveLength(57);
+    const ground = [50, 45, 47, 42, 43, 38, 43, 45];
+    for (let turn = 0; turn < 28; turn++) {
+      const played = [...piece.bars[turn * 2].bass, ...piece.bars[turn * 2 + 1].bass].map((e) => e.notes[0].midi);
+      expect(played).toEqual(ground);
+    }
+    expect(piece.bars[56].bass.map((e) => (e.rest ? null : e.notes[0].midi))).toEqual([50, null, null]);
+    expect(buildTimeline(piece).reduce((n, st) => n + st.notes.length, 0)).toBe(818);
+  });
+
+  it('lets the bass go round once before the violin enters on F sharp', () => {
+    expect(piece.bars[0].treble.every((e) => e.rest)).toBe(true);
+    expect(piece.bars[1].treble.every((e) => e.rest)).toBe(true);
+    expect(piece.bars[2].treble.map((e) => e.notes[0].midi)).toEqual([78, 76, 74, 73]);
+  });
+
+  it('has the thirty-second notes of bars 19 to 22', () => {
+    for (const bar of [18, 19, 20, 21]) expect(piece.bars[bar].treble.filter((e) => e.duration === '32').length).toBe(24);
+    expect(piece.bars[18].treble).toHaveLength(28);
+  });
+
+  it('says where its notes come from', () => {
+    expect(piece.source).toMatch(/Mutopia.*CC BY 4\.0/);
   });
 });
 

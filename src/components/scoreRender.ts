@@ -1,6 +1,6 @@
-import { Accidental, BarlineType, Beam, Dot, Formatter, GhostNote, type RenderContext, type Stave, StaveNote, StaveTie, Stem, TextBracket, type Tickable, Voice } from 'vexflow/bravura';
+import { Accidental, BarlineType, Beam, ClefNote, Dot, Formatter, GhostNote, type Note, type RenderContext, type Stave, StaveNote, StaveTie, Stem, TextBracket, type Tickable, Tuplet, Voice } from 'vexflow/bravura';
 import type { Clef } from '../music/difficulty';
-import { DURATION_BEATS, type PromptEvent, type PromptScore, type ScoreLayout } from '../music/generator';
+import { isFlagged, isTriplet, writtenDuration, type PromptEvent, type PromptScore, type ScoreLayout } from '../music/generator';
 import { stemPlan } from '../music/score';
 
 const SPACE = 10; // logical pixels between two staff lines
@@ -59,6 +59,29 @@ const REST_LINE: Record<Clef, { alone: string; upper: string; lower: string }> =
   bass: { alone: 'd/3', upper: 'a/3', lower: 'g/2' },
 };
 
+/** Width each moment of a bar needs for its notes to stand clear of each other, and what a sign in front of a note adds. */
+const COLUMN_WIDTH = 14;
+const ACCIDENTAL_WIDTH = 9;
+const CLEF_CHANGE_WIDTH = 22;
+
+/** The least room, after the clef and signatures, in which a bar's notes can be read. */
+export function scoreNoteRoom(score: PromptScore): number {
+  const moments = new Set<number>();
+  let accidentals = 0;
+  for (const voice of score.voices) {
+    for (const event of voice.events) {
+      if (event.hidden) continue;
+      moments.add(event.beat);
+      accidentals += event.notes.filter((n) => n.accidental).length;
+    }
+  }
+  const clefChanges = Object.values(score.clefs ?? {}).reduce((n, changes) => n + changes.filter((c) => c.beat > 0).length, 0);
+  return moments.size * COLUMN_WIDTH + accidentals * ACCIDENTAL_WIDTH + clefChanges * CLEF_CHANGE_WIDTH;
+}
+
+/** Space the formatter leaves free after the last note of a bar. */
+export const SCORE_END_ROOM = 30;
+
 /**
  * Draws every voice of one bar across the two staves and returns where each
  * moment of the bar sits horizontally, for the playhead.
@@ -73,11 +96,13 @@ export function drawScore(
   const stems = stemPlan(score.voices);
   const groupBeats = timeSignature[1] === 8 ? 1.5 : 1;
   const beams: Beam[] = [];
+  const triplets: Tuplet[] = [];
+  let tripletMarks = score.tripletMarks ?? 0;
 
   const drawn: Drawn[][] = score.voices.map((voice, vi) => {
     const items = voice.events.map((event, ei): Drawn & { tickable: Tickable; forced: number | undefined } => {
       if (event.hidden) {
-        const ghost = new GhostNote({ duration: event.duration.replace('r', '') });
+        const ghost = new GhostNote({ duration: writtenDuration(event.duration).replace('r', '') });
         ghost.setStave(staves[voice.hand]);
         return { event, staff: voice.hand, note: null, midis: [], tickable: ghost, forced: undefined };
       }
@@ -86,9 +111,11 @@ export function drawScore(
       const forced = plan === null ? undefined : plan === 'up' ? Stem.UP : Stem.DOWN;
       const sorted = [...event.notes].sort((a, b) => a.index - b.index);
       const shift = event.ottava ? 1 : 0;
-      const rest = REST_LINE[staff];
+      // The clef in force decides where the heads sit; the staff decides where they are drawn.
+      const clef = event.clef ?? staff;
+      const rest = REST_LINE[clef];
       const keys = event.rest ? [forced === undefined ? rest.alone : forced === Stem.UP ? rest.upper : rest.lower] : sorted.map((n) => `${n.letter.toLowerCase()}/${n.octave - shift}`);
-      const note = new StaveNote({ keys, duration: event.duration, clef: staff, ...(forced === undefined ? { autoStem: true } : { stemDirection: forced }) });
+      const note = new StaveNote({ keys, duration: writtenDuration(event.duration), clef, ...(forced === undefined ? { autoStem: true } : { stemDirection: forced }) });
       sorted.forEach((n, idx) => {
         if (n.accidental) note.addModifier(new Accidental(n.accidental), idx);
       });
@@ -117,17 +144,53 @@ export function drawScore(
       group = [];
     };
     for (const item of items) {
-      const beamable = item.note !== null && !item.event.rest && DURATION_BEATS[item.event.duration] < 1;
+      const beamable = item.note !== null && !item.event.rest && isFlagged(item.event.duration);
       const last = group[group.length - 1];
       const clash = last && last.forced !== undefined && item.forced !== undefined && last.forced !== item.forced;
       if (!beamable || (last && ((clash && last.staff === item.staff) || Math.floor(last.event.beat / groupBeats + 1e-9) !== Math.floor(item.event.beat / groupBeats + 1e-9)))) flush();
       if (beamable) group.push(item);
     }
     flush();
+
+    // Triplets: the three notes of a beat (or a quarter and an eighth) take the time of two.
+    for (let i = 0; i < items.length; ) {
+      let j = i;
+      const at = Math.floor(items[i].event.beat + 1e-9);
+      while (j < items.length && isTriplet(items[j].event.duration) && Math.floor(items[j].event.beat + 1e-9) === at) j++;
+      if (j === i) {
+        i++;
+        continue;
+      }
+      const group = items.slice(i, j);
+      const tuplet = new Tuplet(group.map((g) => g.tickable as Note), { numNotes: 3, notesOccupied: 2, bracketed: false, ratioed: false });
+      if (tripletMarks > 0 && group.every((g) => g.note)) {
+        triplets.push(tuplet);
+        tripletMarks--;
+      }
+      i = j;
+    }
     return items;
   });
 
-  const voices = drawn.map((items) => new Voice({ numBeats: timeSignature[0], beatValue: timeSignature[1] }).setMode(Voice.Mode.SOFT).addTickables(items.map((i) => (i as Drawn & { tickable: Tickable }).tickable)));
+  // A clef change within the bar goes in front of the first note it applies to.
+  const tickables: Tickable[][] = drawn.map((items) => items.map((i) => (i as Drawn & { tickable: Tickable }).tickable));
+  for (const staff of ['treble', 'bass'] as const) {
+    for (const change of (score.clefs?.[staff] ?? []).filter((c) => c.beat > 0)) {
+      let found: { voice: number; item: number; beat: number } | null = null;
+      drawn.forEach((items, voice) => {
+        const item = items.findIndex((i) => i.note && i.staff === staff && i.event.beat >= change.beat - 1e-9);
+        if (item >= 0 && (!found || items[item].event.beat < found.beat - 1e-9)) found = { voice, item, beat: items[item].event.beat };
+      });
+      const target = found as { voice: number; item: number; beat: number } | null;
+      if (!target) continue;
+      const before = (drawn[target.voice][target.item] as Drawn & { tickable: Tickable }).tickable;
+      const mark = new ClefNote(change.clef, 'small');
+      mark.setStave(staves[staff]);
+      tickables[target.voice].splice(tickables[target.voice].indexOf(before), 0, mark);
+    }
+  }
+
+  const voices = tickables.map((list) => new Voice({ numBeats: timeSignature[0], beatValue: timeSignature[1] }).setMode(Voice.Mode.SOFT).addTickables(list));
   // Voices that share a staff are spaced together so their heads and accidentals
   // do not collide. A voice that moves between the staves is left on its own.
   const formatter = new Formatter();
@@ -144,7 +207,7 @@ export function drawScore(
   });
   const noteStart = staves.treble.getNoteStartX();
   const noteEnd = staves.treble.getNoteEndX();
-  formatter.format(voices, noteEnd - noteStart - 30);
+  formatter.format(voices, noteEnd - noteStart - SCORE_END_ROOM);
   for (const v of voices) v.draw(ctx);
   for (const beam of beams) {
     beam.setStyle({ fillStyle: restColor, strokeStyle: restColor });
@@ -152,6 +215,7 @@ export function drawScore(
   }
 
   const ink = { fillStyle: inkColor, strokeStyle: inkColor };
+  for (const triplet of triplets) triplet.setStyle(ink).setContext(ctx).draw();
   for (const items of drawn) {
     const notes = items.filter((i) => i.note);
     notes.forEach((item, i) => {
